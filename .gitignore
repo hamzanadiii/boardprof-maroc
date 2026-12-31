@@ -36,3 +36,8 @@ Thumbs.db
 uploads/
 tmp/
 *.local.*
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
