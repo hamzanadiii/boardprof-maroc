@@ -1,4 +1,4 @@
-import Link from "next/link";
+﻿import Link from "next/link";
 
 const chapters = [
   { code: "M1", title: "Dérivation et étude des fonctions", status: "MVP - Start here" },
@@ -16,7 +16,7 @@ export default function Home() {
             <p className="text-sm font-medium text-teal-700">2BAC PC • Math • Darija + FR</p>
             <h1 className="mt-2 text-4xl font-semibold tracking-tight text-stone-900">BoardProf Maroc</h1>
             <p className="mt-3 max-w-2xl text-stone-600">
-              Un prof IA li kaychrah lik f tableau, kayse7e7 lik, w kay3tik tamrin kif bhalou.
+              Un prof IA li kaychra7 lik f tableau, kayse7e7 lik, w kay3tik tamrin kif bhalou.
               (Planning/MVP scaffold)
             </p>
           </div>
@@ -46,8 +46,7 @@ export default function Home() {
         </div>
 
         <div className="mt-8 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          <strong>Etat:</strong> planning + structure du projet prets. Prochaine etape: installer les dependances
-          (`npm install`) puis implementer le board `S7e7 lia`.
+          <strong>Etat:</strong> planning + structure du projet prêts. Prochaine étape: brancher le vrai moteur AI (Gemini) sur /api/tutor/*.
         </div>
       </div>
     </main>

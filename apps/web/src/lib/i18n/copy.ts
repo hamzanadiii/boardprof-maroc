@@ -1,4 +1,4 @@
-import type { DarijaScript } from "@/types/tutor";
+﻿import type { DarijaScript } from "@/types/tutor";
 
 export const copy = {
   latin: {
