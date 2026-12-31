@@ -1,0 +1,62 @@
+[
+  {
+    "id": "M1-D1.2-001",
+    "chapter": "M1",
+    "objective": "D1.2",
+    "mode": "correct",
+    "problem": "7seb la dérivée dyal f(x)=3x^2+2x",
+    "student_attempt": "f'(x)=3x+2",
+    "expected_verdict": "partial",
+    "expected_mistake_code": "D-PWR-01",
+    "language_mode": "darija_fr",
+    "scripts": ["latin", "arabic"]
+  },
+  {
+    "id": "M1-D1.2-002",
+    "chapter": "M1",
+    "objective": "D1.2",
+    "mode": "correct",
+    "problem": "7seb la dérivée dyal f(x)=2x+5",
+    "student_attempt": "f'(x)=2+5",
+    "expected_verdict": "partial",
+    "expected_mistake_code": "D-CONST-01",
+    "language_mode": "darija_fr",
+    "scripts": ["latin", "arabic"]
+  },
+  {
+    "id": "M1-D1.2-003",
+    "chapter": "M1",
+    "objective": "D1.2",
+    "mode": "correct",
+    "problem": "7seb la dérivée dyal f(x)=x^3-4x",
+    "student_attempt": "f'(x)=3x^2-4",
+    "expected_verdict": "correct",
+    "expected_mistake_code": null,
+    "language_mode": "darija_fr",
+    "scripts": ["latin", "arabic"]
+  },
+  {
+    "id": "M1-D1.3-004",
+    "chapter": "M1",
+    "objective": "D1.3",
+    "mode": "correct",
+    "problem": "7seb la dérivée dyal f(x)=(2x+1)^3",
+    "student_attempt": "f'(x)=3(2x+1)^2",
+    "expected_verdict": "partial",
+    "expected_mistake_code": "D-CHAIN-01",
+    "language_mode": "darija_fr",
+    "scripts": ["latin", "arabic"]
+  },
+  {
+    "id": "M1-D1.4-005",
+    "chapter": "M1",
+    "objective": "D1.4",
+    "mode": "correct",
+    "problem": "3ti l'équation dyal la tangente dyal f(x)=x^2 f point a=1",
+    "student_attempt": "f(1)=1 donc y=1(x-1)+1",
+    "expected_verdict": "incorrect",
+    "expected_mistake_code": "D-TAN-01",
+    "language_mode": "darija_fr",
+    "scripts": ["latin", "arabic"]
+  }
+]

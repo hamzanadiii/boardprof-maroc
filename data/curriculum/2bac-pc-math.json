@@ -1,0 +1,64 @@
+{
+  "level": "2BAC",
+  "filiere": "PC",
+  "subject": "Math",
+  "version": "mvp-draft-0.1",
+  "chapters": [
+    {
+      "code": "M1",
+      "slug": "derivation-et-etude-des-fonctions",
+      "title_fr": "Dérivation et étude des fonctions",
+      "status": "mvp",
+      "objectives": [
+        { "code": "D1.1", "title_fr": "Dérivabilité en un point / nombre dérivé" },
+        { "code": "D1.2", "title_fr": "Calculer une dérivée avec les règles usuelles" },
+        { "code": "D1.3", "title_fr": "Dériver une fonction composée (cas usuels)" },
+        { "code": "D1.4", "title_fr": "Déterminer l'équation de la tangente" },
+        { "code": "D1.5", "title_fr": "Étudier le sens de variation via f'" },
+        { "code": "D1.6", "title_fr": "Dresser un tableau de variations / extremums" }
+      ]
+    },
+    {
+      "code": "M2",
+      "slug": "limites-et-continuite",
+      "title_fr": "Limites et continuité",
+      "status": "mvp",
+      "objectives": [
+        { "code": "L2.1", "title_fr": "Calculer des limites usuelles" },
+        { "code": "L2.2", "title_fr": "Lever une indétermination simple" },
+        { "code": "L2.3", "title_fr": "Étudier une limite à gauche / à droite" },
+        { "code": "L2.4", "title_fr": "Étudier la continuité en un point" },
+        { "code": "L2.5", "title_fr": "Étudier la continuité sur un intervalle" },
+        { "code": "L2.6", "title_fr": "Appliquer le TVI" }
+      ]
+    },
+    {
+      "code": "M3",
+      "slug": "suites-numeriques",
+      "title_fr": "Suites numériques",
+      "status": "mvp",
+      "objectives": [
+        { "code": "S3.1", "title_fr": "Étudier la monotonie d'une suite" },
+        { "code": "S3.2", "title_fr": "Montrer qu'une suite est majorée/minorée/bornée" },
+        { "code": "S3.3", "title_fr": "Raisonner par récurrence" },
+        { "code": "S3.4", "title_fr": "Utiliser suites arithmétiques/géométriques" },
+        { "code": "S3.5", "title_fr": "Étudier convergence/divergence" },
+        { "code": "S3.6", "title_fr": "Étudier une suite du type u_{n+1}=f(u_n)" }
+      ]
+    },
+    {
+      "code": "M4",
+      "slug": "fonctions-logarithmiques",
+      "title_fr": "Fonctions logarithmiques",
+      "status": "mvp",
+      "objectives": [
+        { "code": "LN4.1", "title_fr": "Déterminer le domaine de définition avec ln" },
+        { "code": "LN4.2", "title_fr": "Utiliser les propriétés algébriques de ln" },
+        { "code": "LN4.3", "title_fr": "Résoudre des équations avec ln" },
+        { "code": "LN4.4", "title_fr": "Résoudre des inéquations avec ln" },
+        { "code": "LN4.5", "title_fr": "Calculer des limites avec ln" },
+        { "code": "LN4.6", "title_fr": "Dériver/étudier une fonction contenant ln" }
+      ]
+    }
+  ]
+}

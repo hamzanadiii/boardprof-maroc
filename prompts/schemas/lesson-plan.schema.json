@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://boardprof.ma/schemas/lesson-plan.schema.json",
+  "title": "LessonPlan",
+  "type": "object",
+  "required": ["type", "meta", "title", "steps"],
+  "properties": {
+    "type": { "const": "lesson_plan" },
+    "meta": {
+      "type": "object",
+      "required": ["level", "filiere", "subject", "chapter", "objective", "language_mode", "darija_script"],
+      "properties": {
+        "level": { "type": "string", "enum": ["2BAC"] },
+        "filiere": { "type": "string", "enum": ["PC"] },
+        "subject": { "type": "string", "enum": ["Math"] },
+        "chapter": { "type": "string" },
+        "objective": { "type": "string" },
+        "language_mode": { "type": "string", "enum": ["darija_fr", "fr"] },
+        "darija_script": { "type": "string", "enum": ["latin", "arabic"] }
+      },
+      "additionalProperties": false
+    },
+    "title": { "type": "string" },
+    "prerequisites": { "type": "array", "items": { "type": "string" } },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "content_darija", "board_actions"],
+        "properties": {
+          "id": { "type": "string" },
+          "kind": { "type": "string", "enum": ["intro", "rule", "compute", "check", "warning", "summary"] },
+          "content_darija": { "type": "string" },
+          "board_actions": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/boardAction" }
+          },
+          "narration_hint": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "final_answer": { "type": "string" },
+    "common_mistakes": { "type": "array", "items": { "type": "string" } },
+    "practice": {
+      "type": "object",
+      "required": ["prompt"],
+      "properties": {
+        "prompt": { "type": "string" },
+        "expected_answer": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "point": {
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": { "x": { "type": "number" }, "y": { "type": "number" } },
+      "additionalProperties": false
+    },
+    "boardAction": {
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "type": "string", "enum": ["write_text", "write_latex", "draw_arrow", "draw_box", "circle", "highlight", "strike", "note", "pause"] },
+        "text": { "type": "string" },
+        "latex": { "type": "string" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "w": { "type": "number" },
+        "h": { "type": "number" },
+        "r": { "type": "number" },
+        "from": { "$ref": "#/$defs/point" },
+        "to": { "$ref": "#/$defs/point" },
+        "target": { "type": "string" },
+        "color": { "type": "string" },
+        "size": { "type": "number" },
+        "ms": { "type": "number" }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": false
+}

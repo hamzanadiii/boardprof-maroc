@@ -1,0 +1,68 @@
+[
+  {
+    "code": "D-PWR-01",
+    "chapter": "M1",
+    "objective": "D1.2",
+    "title": "Power rule misapplied",
+    "signal": "(x^n)' computed incorrectly",
+    "wrong_example": "(3x^2)' = 3x",
+    "correct_rule": "(x^n)' = n*x^(n-1)",
+    "feedback_darija_latin": "Hna khassk tderb f l'exposant: (x^n)' = n*x^(n-1).",
+    "feedback_darija_arabic": "هنا خاصك تضرب ف l'exposant: (x^n)' = n*x^(n-1)."
+  },
+  {
+    "code": "D-CONST-01",
+    "chapter": "M1",
+    "objective": "D1.2",
+    "title": "Constant derivative error",
+    "signal": "constant term kept as-is after differentiation",
+    "wrong_example": "(2x+5)' = 2+5",
+    "correct_rule": "La dérivée d'une constante est 0.",
+    "feedback_darija_latin": "La constante katmchi f la dérivée: (5)' = 0.",
+    "feedback_darija_arabic": "la constante كتمشي ف la dérivée: (5)' = 0."
+  },
+  {
+    "code": "D-PROD-01",
+    "chapter": "M1",
+    "objective": "D1.2",
+    "title": "Product rule error",
+    "signal": "used (uv)' = u'v' or uv'",
+    "wrong_example": "(u*v)' = u'*v'",
+    "correct_rule": "(uv)' = u'v + uv'",
+    "feedback_darija_latin": "F produit, kansst3mlo la règle: (uv)' = u'v + uv'.",
+    "feedback_darija_arabic": "ف produit كنستعملو la règle: (uv)' = u'v + uv'."
+  },
+  {
+    "code": "D-QUOT-01",
+    "chapter": "M1",
+    "objective": "D1.2",
+    "title": "Quotient rule error",
+    "signal": "wrong sign or missing v^2",
+    "wrong_example": "(u/v)' = (u'v+uv')/v^2",
+    "correct_rule": "(u/v)' = (u'v - uv')/v^2",
+    "feedback_darija_latin": "F quotient, ra l'ordre w signe mohim: (u/v)' = (u'v - uv')/v^2.",
+    "feedback_darija_arabic": "ف quotient الترتيب و signe مهم: (u/v)' = (u'v - uv')/v^2."
+  },
+  {
+    "code": "D-CHAIN-01",
+    "chapter": "M1",
+    "objective": "D1.3",
+    "title": "Chain rule missing",
+    "signal": "outer derivative only",
+    "wrong_example": "( (2x+1)^3 )' = 3(2x+1)^2",
+    "correct_rule": "(g(u(x)))' = g'(u(x)) * u'(x)",
+    "feedback_darija_latin": "Nsiti tderb f la dérivée dyal l'intérieur u'(x).",
+    "feedback_darija_arabic": "نسيتي تضرب ف la dérivée ديال الداخل u'(x)."
+  },
+  {
+    "code": "D-TAN-01",
+    "chapter": "M1",
+    "objective": "D1.4",
+    "title": "Tangent slope confusion",
+    "signal": "uses function value as slope",
+    "wrong_example": "pente = f(a)",
+    "correct_rule": "La pente de la tangente en a est f'(a).",
+    "feedback_darija_latin": "La pente dyal la tangente hiya f'(a), machi f(a).",
+    "feedback_darija_arabic": "la pente ديال la tangente هي f'(a)، ماشي f(a)."
+  }
+]

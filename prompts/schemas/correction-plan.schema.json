@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://boardprof.ma/schemas/correction-plan.schema.json",
+  "title": "CorrectionPlan",
+  "type": "object",
+  "required": [
+    "type", "meta", "problem", "student_attempt_summary", "verdict", "confidence",
+    "correct_parts", "mistake", "fix_steps", "hint_ladder", "similar_exercise",
+    "needs_confirmation", "confirmation_prompt"
+  ],
+  "properties": {
+    "type": { "const": "correction_plan" },
+    "meta": {
+      "type": "object",
+      "required": ["level", "filiere", "subject", "chapter", "objective", "language_mode", "darija_script"],
+      "properties": {
+        "level": { "type": "string", "enum": ["2BAC"] },
+        "filiere": { "type": "string", "enum": ["PC"] },
+        "subject": { "type": "string", "enum": ["Math"] },
+        "chapter": { "type": "string" },
+        "objective": { "type": "string" },
+        "language_mode": { "type": "string", "enum": ["darija_fr", "fr"] },
+        "darija_script": { "type": "string", "enum": ["latin", "arabic"] }
+      },
+      "additionalProperties": false
+    },
+    "problem": { "type": "string" },
+    "student_attempt_summary": { "type": "string" },
+    "verdict": { "type": "string", "enum": ["correct", "partial", "incorrect", "unclear"] },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "correct_parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["step_ref", "note"],
+        "properties": {
+          "step_ref": { "type": "string" },
+          "note": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "mistake": {
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["step_ref", "type", "what_is_wrong", "why_wrong_darija", "correct_rule_fr"],
+          "properties": {
+            "step_ref": { "type": "string" },
+            "type": { "type": "string" },
+            "what_is_wrong": { "type": "string" },
+            "why_wrong_darija": { "type": "string" },
+            "correct_rule_fr": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "fix_steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "content_darija", "board_actions"],
+        "properties": {
+          "id": { "type": "string" },
+          "content_darija": { "type": "string" },
+          "board_actions": { "type": "array", "items": { "$ref": "#/$defs/boardAction" } }
+        },
+        "additionalProperties": false
+      }
+    },
+    "hint_ladder": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["level", "hint"],
+        "properties": {
+          "level": { "type": "integer", "minimum": 1, "maximum": 3 },
+          "hint": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "similar_exercise": {
+      "type": "object",
+      "required": ["prompt"],
+      "properties": {
+        "prompt": { "type": "string" },
+        "expected_answer": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "needs_confirmation": { "type": "boolean" },
+    "confirmation_prompt": { "type": ["string", "null"] }
+  },
+  "$defs": {
+    "point": {
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": { "x": { "type": "number" }, "y": { "type": "number" } },
+      "additionalProperties": false
+    },
+    "boardAction": {
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "type": "string", "enum": ["write_text", "write_latex", "draw_arrow", "draw_box", "circle", "highlight", "strike", "note", "pause"] },
+        "text": { "type": "string" },
+        "latex": { "type": "string" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "w": { "type": "number" },
+        "h": { "type": "number" },
+        "r": { "type": "number" },
+        "from": { "$ref": "#/$defs/point" },
+        "to": { "$ref": "#/$defs/point" },
+        "target": { "type": "string" },
+        "color": { "type": "string" },
+        "size": { "type": "number" },
+        "ms": { "type": "number" }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": false
+}

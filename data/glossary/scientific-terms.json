@@ -1,0 +1,18 @@
+{
+  "policy": {
+    "default_language_mode": "darija_fr",
+    "keep_scientific_terms_in_french": true,
+    "supported_darija_scripts": ["latin", "arabic"]
+  },
+  "terms": [
+    { "key": "derivative", "fr": "la dérivée", "darija_latin": "la dérivée", "darija_arabic": "la dérivée" },
+    { "key": "limit", "fr": "la limite", "darija_latin": "la limite", "darija_arabic": "la limite" },
+    { "key": "continuity", "fr": "la continuité", "darija_latin": "la continuité", "darija_arabic": "la continuité" },
+    { "key": "function", "fr": "la fonction", "darija_latin": "la fonction", "darija_arabic": "la fonction" },
+    { "key": "sequence", "fr": "la suite", "darija_latin": "la suite", "darija_arabic": "la suite" },
+    { "key": "domain", "fr": "le domaine de définition", "darija_latin": "le domaine de définition", "darija_arabic": "le domaine de définition" },
+    { "key": "tangent", "fr": "la tangente", "darija_latin": "la tangente", "darija_arabic": "la tangente" },
+    { "key": "variation_table", "fr": "le tableau de variations", "darija_latin": "le tableau de variations", "darija_arabic": "le tableau de variations" },
+    { "key": "logarithm", "fr": "la fonction logarithmique", "darija_latin": "la fonction logarithmique (ln)", "darija_arabic": "la fonction logarithmique (ln)" }
+  ]
+}

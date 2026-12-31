@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+:root {
+  --paper: #fbfaf7;
+  --ink: #1f2937;
+  --muted: #6b7280;
+  --accent: #0f766e;
+  --accent-soft: #ccfbf1;
+  --danger: #dc2626;
+  --ok: #166534;
+  --line: #e7e5e4;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: Inter, "Noto Sans Arabic", "Segoe UI", Arial, sans-serif;
+}
+
+button {
+  cursor: pointer;
+}
+
+.board-surface {
+  background-color: #fcfcfa;
+  background-image: radial-gradient(#e7e5e4 1px, transparent 1px);
+  background-size: 24px 24px;
+}
