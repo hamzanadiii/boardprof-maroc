@@ -6,89 +6,124 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BoardAction, CorrectionPlan, DarijaScript, LessonPlan } from "@/types/tutor";
 import { getM1Correction, getM1Lesson } from "@/lib/mock/m1-derivation";
 
-type Mode = "lesson" | "correction";
+type SessionIntent = "explain" | "correct";
 
-type ScriptCopy = {
+type UI = {
   title: string;
   subtitle: string;
-  explain: string;
-  correct: string;
-  replay: string;
-  prev: string;
-  next: string;
-  play: string;
-  pause: string;
+  chipExplain: string;
+  chipCorrect: string;
+  chipHint: string;
+  chipPractice: string;
+  continue: string;
+  showAll: string;
+  replayStep: string;
   clear: string;
-  showWhy: string;
-  showFix: string;
-  promptPlaceholder: string;
-  answerLabel: string;
-  whyLabel: string;
-  hintLabel: string;
-  similarLabel: string;
-  confidence: string;
   ready: string;
-  loading: string;
-  noFix: string;
-  youWereRight: string;
+  problemLabel: string;
+  attemptLabel: string;
+  attemptPlaceholder: string;
+  problemPlaceholder: string;
+  stepPath: string;
+  profCard: string;
+  whyLabel: string;
+  whatRight: string;
+  hintLabel: string;
+  practiceLabel: string;
+  confidence: string;
+  finalAnswer: string;
+  ruleLabel: string;
+  correctBadge: string;
+  explainBadge: string;
+  send: string;
+  current: string;
+  done: string;
+  revealHint: string;
+  practicePrompt: string;
 };
 
-const ui: Record<DarijaScript, ScriptCopy> = {
+const ui: Record<DarijaScript, UI> = {
   latin: {
-    title: "Board de correction (MVP interactif)",
-    subtitle: "Chrahli / S7e7 lia b steps f tableau. Darija + termes scientifiques f FranÃ§ais.",
-    explain: "Chrahli",
-    correct: "S7e7 lia",
-    replay: "Replay",
-    prev: "Prev",
-    next: "Next",
-    play: "Play",
-    pause: "Pause",
-    clear: "Clear board",
-    showWhy: "Weri 3lach",
-    showFix: "Weri t-se7i7",
-    promptPlaceholder: "Ex: 7seb la dÃ©rivÃ©e dyal f(x)=3x^2+2x ...",
-    answerLabel: "Jawab/attempt",
-    whyLabel: "3lach",
-    hintLabel: "Hints",
-    similarLabel: "Exercice kif bhalou",
-    confidence: "Confidence",
-    ready: "Wrek 3la Chrahli ola S7e7 lia.",
-    loading: "Board kayt7der...",
-    noFix: "Mafinch ghalat kbir hna.",
-    youWereRight: "Chno s7i7",
+    title: "Session m3a lprof",
+    subtitle: "Board wa7ed. Kteb, uploadi, w khod l'explication step by step.",
+    chipExplain: "Fhemni",
+    chipCorrect: "S7e7 jawbi",
+    chipHint: "3tini hint",
+    chipPractice: "Tamrin okhor",
+    continue: "Kmel",
+    showAll: "Weri kolchi",
+    replayStep: "3awd had lkhitwa",
+    clear: "Mse7 lboard",
+    ready: "Khtar Fhemni ola S7e7 jawbi, ola kteb su2alk lte7t.",
+    problemLabel: "Lmochkil",
+    attemptLabel: "Jawbi",
+    attemptPlaceholder: "Kteb jawab dyalk hna...",
+    problemPlaceholder: "Ex: 7seb la dérivée dyal f(x)=3x^2+2x",
+    stepPath: "Tri9 dyal l7al",
+    profCard: "Lprof",
+    whyLabel: "3lach?",
+    whatRight: "Chno s7i7",
+    hintLabel: "Hint",
+    practiceLabel: "Tamrin kif bhalou",
+    confidence: "Thiqа",
+    finalAnswer: "Ntiija",
+    ruleLabel: "La règle",
+    correctBadge: "S7e7 jawbi",
+    explainBadge: "Fhemni",
+    send: "Bda",
+    current: "Daba",
+    done: "Safi",
+    revealHint: "Hint jdid",
+    practicePrompt: "Jarrb had tamrin:",
   },
   arabic: {
-    title: "Ù„ÙˆØ­Ø© Ø§Ù„ØªØµØ­ÙŠØ­ (MVP ØªÙØ§Ø¹Ù„ÙŠ)",
-    subtitle: "Ø´Ø±Ø­ / ØªØµØ­ÙŠØ­ Ø®Ø·ÙˆØ© Ø¨Ø®Ø·ÙˆØ© ÙÙˆÙ‚ tableau. Ø§Ù„Ø¯Ø§Ø±Ø¬Ø© + Ø§Ù„Ù…ØµØ·Ù„Ø­Ø§Øª Ø§Ù„Ø¹Ù„Ù…ÙŠØ© Ø¨Ø§Ù„ÙØ±Ù†Ø³ÙŠØ©.",
-    explain: "Ø´Ø±Ø­ Ù„ÙŠØ§",
-    correct: "ØµØ­Ø­ Ù„ÙŠØ§",
-    replay: "Replay",
-    prev: "Prev",
-    next: "Next",
-    play: "Play",
-    pause: "Pause",
-    clear: "Ù…Ø³Ø­ Ø§Ù„Ù„ÙˆØ­Ø©",
-    showWhy: "ÙˆØ±Ù‘ÙŠ Ø¹Ù„Ø§Ø´",
-    showFix: "ÙˆØ±Ù‘ÙŠ Ø§Ù„ØªØµØ­ÙŠØ­",
-    promptPlaceholder: "Ù…Ø«Ø§Ù„: Ø­Ø³Ø¨ la dÃ©rivÃ©e Ø¯ÙŠØ§Ù„ f(x)=3x^2+2x ...",
-    answerLabel: "Ø§Ù„Ø¬ÙˆØ§Ø¨/attempt",
-    whyLabel: "Ø¹Ù„Ø§Ø´",
-    hintLabel: "Hints",
-    similarLabel: "ØªÙ…Ø±ÙŠÙ† ÙƒÙŠÙ Ø¨Ø­Ø§Ù„Ùˆ",
-    confidence: "Confidence",
-    ready: "ÙˆØ±Ùƒ Ø¹Ù„Ù‰ Ø´Ø±Ø­ Ù„ÙŠØ§ ÙˆÙ„Ø§ ØµØ­Ø­ Ù„ÙŠØ§.",
-    loading: "Ø§Ù„Ù„ÙˆØ­Ø© ÙƒØ§ØªÙˆØ¬Ø¯...",
-    noFix: "Ù…Ø§ÙƒØ§ÙŠÙ†Ø´ ØºÙ„Ø· ÙƒØ¨ÙŠØ± Ù‡Ù†Ø§.",
-    youWereRight: "Ø´Ù†Ùˆ ØµØ­ÙŠØ­",
+    title: "Session مع الأستاذ",
+    subtitle: "لوحة وحدة. كتب، صوّر، وخد الشرح خطوة بخطوة.",
+    chipExplain: "فهمني",
+    chipCorrect: "صحح جوابي",
+    chipHint: "عطيني hint",
+    chipPractice: "تمرين آخر",
+    continue: "كمل",
+    showAll: "وري كلشي",
+    replayStep: "عاود هاد الخطوة",
+    clear: "مسح اللوحة",
+    ready: "ختار فهمني ولا صحح جوابي، ولا كتب السؤال لتحت.",
+    problemLabel: "المشكل",
+    attemptLabel: "جوابي",
+    attemptPlaceholder: "كتب جوابك هنا...",
+    problemPlaceholder: "مثال: حسب la dérivée ديال f(x)=3x^2+2x",
+    stepPath: "طريق الحل",
+    profCard: "الأستاذ",
+    whyLabel: "علاش؟",
+    whatRight: "شنو صحيح",
+    hintLabel: "Hint",
+    practiceLabel: "تمرين كيف بحالو",
+    confidence: "الثقة",
+    finalAnswer: "النتيجة",
+    ruleLabel: "La règle",
+    correctBadge: "صحح جوابي",
+    explainBadge: "فهمني",
+    send: "بدا",
+    current: "دابا",
+    done: "سافي",
+    revealHint: "Hint جديد",
+    practicePrompt: "جرب هاد التمرين:",
   },
 };
 
-const STEP_DELAY_MS = 1200;
+const lessonLabels: Record<DarijaScript, string[]> = {
+  latin: ["Nfhmou lmochkil", "La règle", "N appliquiw", "Nkemlou l7sab", "Ntiija"],
+  arabic: ["نفهمو المشكل", "القاعدة", "نطبقو", "نكملو الحساب", "النتيجة"],
+};
+
+const correctionLabels: Record<DarijaScript, string[]> = {
+  latin: ["Jawab dyalk", "Fin lghalat", "Rappel la règle", "Tashih", "Ntiija s7i7a"],
+  arabic: ["جوابك", "فين الغلط", "تذكير بالقاعدة", "التصحيح", "النتيجة الصحيحة"],
+};
 
 function toDisplayMath(latex: string) {
   return latex
-    .replace(/\\cdot/g, "Â·")
+    .replace(/\\cdot/g, "·")
     .replace(/\\,/g, " ")
     .replace(/\\left|\\right/g, "")
     .replace(/\^{([^{}]+)}/g, "^$1")
@@ -98,7 +133,7 @@ function toDisplayMath(latex: string) {
 }
 
 function shapeBase(id: string, x: number, y: number) {
-  return { id: id as unknown as TLShapePartial['id'], type: "text" as const, x, y };
+  return { id: id as unknown as TLShapePartial["id"], type: "text" as const, x, y };
 }
 
 function colorName(color?: string) {
@@ -116,8 +151,8 @@ function textShape(id: string, action: BoardAction): TLShapePartial<TLTextShape>
     ...shapeBase(id, action.x ?? 40, action.y ?? 40),
     type: "text",
     props: {
-      color: colorName(action.color) as unknown as TLTextShape['props']['color'],
-      size: size as unknown as TLTextShape['props']['size'],
+      color: colorName(action.color) as unknown as TLTextShape["props"]["color"],
+      size: size as unknown as TLTextShape["props"]["size"],
       font: "sans",
       textAlign: "start",
       w: 720,
@@ -133,8 +168,8 @@ function mathShape(id: string, action: BoardAction): TLShapePartial<TLTextShape>
     ...shapeBase(id, action.x ?? 40, action.y ?? 40),
     type: "text",
     props: {
-      color: colorName(action.color) as unknown as TLGeoShape['props']['color'],
-      size: ((action.size ?? 24) >= 34 ? "xl" : (action.size ?? 24) >= 28 ? "l" : "m") as unknown as TLTextShape['props']['size'],
+      color: colorName(action.color) as unknown as TLTextShape["props"]["color"],
+      size: ((action.size ?? 24) >= 34 ? "xl" : (action.size ?? 24) >= 28 ? "l" : "m") as unknown as TLTextShape["props"]["size"],
       font: "sans",
       textAlign: "start",
       w: 900,
@@ -152,12 +187,12 @@ function geoShape(id: string, action: BoardAction): TLShapePartial<TLGeoShape> {
   const x = isCircle ? (action.x ?? 0) - (action.r ?? 30) : action.x ?? 40;
   const y = isCircle ? (action.y ?? 0) - (action.r ?? 30) : action.y ?? 40;
   return {
-    id: id as unknown as TLShapePartial['id'],
+    id: id as unknown as TLShapePartial["id"],
     type: "geo",
     x,
     y,
     props: {
-      geo: (isCircle ? "ellipse" : "rectangle") as unknown as TLGeoShape['props']['geo'],
+      geo: (isCircle ? "ellipse" : "rectangle") as unknown as TLGeoShape["props"]["geo"],
       dash: "draw",
       url: "",
       w,
@@ -165,7 +200,7 @@ function geoShape(id: string, action: BoardAction): TLShapePartial<TLGeoShape> {
       growY: 0,
       scale: 1,
       labelColor: "black",
-      color: colorName(action.color) as unknown as TLGeoShape['props']['color'],
+      color: colorName(action.color) as unknown as TLGeoShape["props"]["color"],
       fill: "none",
       size: "m",
       font: "sans",
@@ -200,23 +235,31 @@ function planSteps(plan: LessonPlan | CorrectionPlan) {
   return plan.type === "lesson_plan" ? plan.steps : plan.fix_steps;
 }
 
+function getStepLabel(plan: LessonPlan | CorrectionPlan, index: number, script: DarijaScript) {
+  const labels = plan.type === "lesson_plan" ? lessonLabels[script] : correctionLabels[script];
+  return labels[index] ?? (plan.type === "lesson_plan" ? plan.steps[index]?.kind ?? `Step ${index + 1}` : `Step ${index + 1}`);
+}
+
 export default function TutorBoard() {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [script, setScript] = useState<DarijaScript>("latin");
-  const [mode, setMode] = useState<Mode>("correction");
+  const [intent, setIntent] = useState<SessionIntent>("correct");
   const [problem, setProblem] = useState("f(x)=3x^2+2x");
   const [attempt, setAttempt] = useState("f'(x)=3x+2");
   const [stepIndex, setStepIndex] = useState(-1);
-  const [isPlaying, setIsPlaying] = useState(false);
   const [renderedStep, setRenderedStep] = useState(-1);
-  const timerRef = useRef<number | null>(null);
+  const [revealedHints, setRevealedHints] = useState(1);
+  const [showPractice, setShowPractice] = useState(false);
+  const [started, setStarted] = useState(false);
+  const boardWrapRef = useRef<HTMLDivElement | null>(null);
 
   const t = ui[script];
   const lesson = useMemo(() => getM1Lesson(script), [script]);
   const correction = useMemo(() => getM1Correction(script), [script]);
-  const activePlan: LessonPlan | CorrectionPlan = mode === "lesson" ? lesson : correction;
+  const activePlan: LessonPlan | CorrectionPlan = intent === "explain" ? lesson : correction;
   const steps = planSteps(activePlan);
   const currentStep = stepIndex >= 0 ? steps[stepIndex] : null;
+  const atEnd = stepIndex >= steps.length - 1;
 
   const clearBoard = useCallback(() => {
     if (!editor) return;
@@ -254,215 +297,352 @@ export default function TutorBoard() {
   }, [editor, stepIndex, renderedStep, renderUpTo, clearBoard]);
 
   useEffect(() => {
-    if (!isPlaying || !editor) return;
-    if (stepIndex >= steps.length - 1) {
-      setIsPlaying(false);
-      return;
-    }
-    timerRef.current = window.setTimeout(() => {
-      setStepIndex((s) => Math.min(s + 1, steps.length - 1));
-    }, STEP_DELAY_MS);
-    return () => {
-      if (timerRef.current) window.clearTimeout(timerRef.current);
-    };
-  }, [isPlaying, stepIndex, steps.length, editor]);
-
-  useEffect(() => {
-    // reset when switching language/mode
-    setIsPlaying(false);
+    // reset when switching language (keep it clean)
     setStepIndex(-1);
     setRenderedStep(-1);
-  }, [script, mode]);
+    setRevealedHints(1);
+    setShowPractice(false);
+    setStarted(false);
+  }, [script]);
 
-  const startLesson = () => {
-    setMode("lesson");
-    setIsPlaying(true);
+  const startIntent = (nextIntent: SessionIntent) => {
+    setIntent(nextIntent);
+    setStarted(true);
+    setShowPractice(false);
+    setRevealedHints(1);
+    setRenderedStep(-1);
     setStepIndex(0);
   };
 
-  const startCorrection = () => {
-    setMode("correction");
-    setIsPlaying(true);
-    setStepIndex(0);
+  const continueStep = () => {
+    if (!started) {
+      setStarted(true);
+      setStepIndex(0);
+      return;
+    }
+    setStepIndex((s) => Math.min(s + 1, steps.length - 1));
   };
 
-  const visibleHints = correction.hint_ladder.slice(0, Math.max(1, Math.min(3, stepIndex + 1)));
+  const jumpToStep = (index: number) => {
+    setStarted(true);
+    setStepIndex(index);
+  };
+
+  const handleHint = () => {
+    setRevealedHints((h) => Math.min(3, h + 1));
+  };
+
+  const handlePractice = () => {
+    setShowPractice(true);
+    if (activePlan.type === "correction_plan") {
+      setProblem(activePlan.similar_exercise.prompt);
+      setAttempt("");
+    } else if (activePlan.practice?.prompt) {
+      setProblem(activePlan.practice.prompt);
+      setAttempt("");
+    }
+  };
+
+  const visibleHints = correction.hint_ladder.slice(0, revealedHints);
+  const practiceText = activePlan.type === "correction_plan" ? activePlan.similar_exercise.prompt : activePlan.practice?.prompt;
 
   return (
-    <main className="min-h-screen bg-[#fbfaf7] p-3 md:p-5">
-      <div className="mx-auto grid max-w-[1800px] gap-4 xl:grid-cols-[290px_minmax(0,1fr)_380px]">
-        <aside className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-wide text-teal-700">2BAC PC / Math</p>
-          <h2 className="mt-2 text-xl font-semibold text-stone-900">M1 â€” DÃ©rivation</h2>
-          <p className="mt-1 text-sm text-stone-500">DÃ©rivation et Ã©tude des fonctions</p>
-
-          <div className="mt-4 space-y-2 text-sm">
-            <button className="w-full rounded-lg bg-teal-50 px-3 py-2 text-left font-medium text-teal-900 ring-1 ring-teal-200">
-              D1.2 Calculer une dÃ©rivÃ©e
+    <main className="min-h-screen bg-[#fbfaf7] p-3 md:p-5" dir={script === "arabic" ? "rtl" : "ltr"}>
+      <div className="mx-auto max-w-[1800px]">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-700">2BAC PC • Math • M1 Dérivation</p>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-stone-900">{t.title}</h1>
+            <p className="mt-1 text-sm text-stone-600">{t.subtitle}</p>
+          </div>
+          <div className="flex items-center gap-2 rounded-2xl border border-stone-200 bg-white p-1 shadow-sm">
+            <button
+              onClick={() => setScript("latin")}
+              className={`rounded-xl px-3 py-2 text-sm font-medium transition ${script === "latin" ? "bg-stone-900 text-white" : "text-stone-600 hover:bg-stone-50"}`}
+            >
+              Latina
             </button>
-            <div className="rounded-lg px-3 py-2 text-stone-500">D1.1 DÃ©rivabilitÃ© / nombre dÃ©rivÃ©</div>
-            <div className="rounded-lg px-3 py-2 text-stone-500">D1.4 Tangente</div>
-            <div className="rounded-lg px-3 py-2 text-stone-500">D1.5 Variations / extremums</div>
+            <button
+              onClick={() => setScript("arabic")}
+              className={`rounded-xl px-3 py-2 text-sm font-medium transition ${script === "arabic" ? "bg-stone-900 text-white" : "text-stone-600 hover:bg-stone-50"}`}
+            >
+              عربية
+            </button>
           </div>
+        </div>
 
-          <div className="mt-6 border-t border-stone-200 pt-4">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-stone-500">Darija script</p>
-            <div className="flex gap-2">
+        <div className="grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)_360px]">
+          <aside className="rounded-[24px] border border-stone-200 bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-stone-500">{t.stepPath}</h2>
+              <span className="rounded-full bg-stone-100 px-2.5 py-1 text-[11px] font-medium text-stone-600">
+                {Math.max(0, stepIndex + 1)}/{steps.length}
+              </span>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              {steps.map((step, index) => {
+                const active = index === stepIndex;
+                const done = index < stepIndex;
+                return (
+                  <button
+                    key={(step as { id?: string }).id ?? index}
+                    onClick={() => jumpToStep(index)}
+                    className={`group flex w-full items-start gap-3 rounded-2xl border px-3 py-3 text-left transition ${
+                      active
+                        ? "border-teal-200 bg-teal-50"
+                        : done
+                          ? "border-stone-200 bg-stone-50 hover:bg-stone-100"
+                          : "border-transparent bg-white hover:border-stone-200 hover:bg-stone-50"
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                        active ? "bg-teal-700 text-white" : done ? "bg-stone-800 text-white" : "bg-stone-100 text-stone-500"
+                      }`}
+                    >
+                      {done ? "✓" : index + 1}
+                    </span>
+                    <span className="min-w-0">
+                      <span className={`block text-sm font-medium ${active ? "text-teal-950" : "text-stone-800"}`}>
+                        {getStepLabel(activePlan, index, script)}
+                      </span>
+                      <span className="mt-0.5 block line-clamp-2 text-xs text-stone-500">
+                        {(step as { content_darija?: string }).content_darija ?? ""}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 flex gap-2">
               <button
-                onClick={() => setScript("latin")}
-                className={`rounded-lg px-3 py-2 text-sm font-medium ${script === "latin" ? "bg-stone-900 text-white" : "bg-stone-100 text-stone-700"}`}
+                onClick={() => jumpToStep(0)}
+                className="rounded-xl border border-stone-200 px-3 py-2 text-xs font-medium text-stone-600 hover:bg-stone-50"
               >
-                Latina
+                {t.replayStep}
               </button>
               <button
-                onClick={() => setScript("arabic")}
-                className={`rounded-lg px-3 py-2 text-sm font-medium ${script === "arabic" ? "bg-stone-900 text-white" : "bg-stone-100 text-stone-700"}`}
+                onClick={() => {
+                  setStarted(true);
+                  setStepIndex(steps.length - 1);
+                }}
+                className="rounded-xl border border-stone-200 px-3 py-2 text-xs font-medium text-stone-600 hover:bg-stone-50"
               >
-                Ø¹Ø±Ø¨ÙŠØ©
+                {t.showAll}
               </button>
             </div>
-            <p className="mt-3 text-xs text-stone-500">Mode: Darija + FR (scientifique)</p>
-          </div>
 
-          <div className="mt-6 rounded-xl bg-stone-50 p-3 text-sm text-stone-700">
-            <p className="font-medium text-stone-900">Demo scenario (M1)</p>
-            <p className="mt-1">f(x)=3x^2+2x</p>
-            <p className="mt-1">Attempt: f&apos;(x)=3x+2</p>
-            <p className="mt-1 text-xs text-stone-500">Mistake: D-PWR-01 (power rule)</p>
-          </div>
-        </aside>
-
-        <section className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 px-4 py-3">
-            <div>
-              <p className="text-xs font-medium text-teal-700">BoardProf Maroc â€¢ 2BAC PC</p>
-              <h1 className="text-xl font-semibold text-stone-900">{t.title}</h1>
-              <p className="text-sm text-stone-600">{t.subtitle}</p>
+            <div className="mt-5 rounded-2xl bg-stone-50 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">2BAC PC</p>
+              <p className="mt-1 text-sm font-medium text-stone-800">M1 — Dérivation et étude des fonctions</p>
+              <p className="mt-1 text-xs text-stone-500">D1.2 • Calculer une dérivée</p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <button onClick={startLesson} className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium hover:bg-stone-50">
-                {t.explain}
-              </button>
-              <button onClick={startCorrection} className="rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white hover:bg-teal-800">
-                {t.correct}
-              </button>
+          </aside>
+
+          <section className="overflow-hidden rounded-[28px] border border-stone-200 bg-white shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <span className={`rounded-full px-3 py-1 text-xs font-semibold ${intent === "correct" ? "bg-teal-50 text-teal-700 ring-1 ring-teal-200" : "bg-amber-50 text-amber-700 ring-1 ring-amber-200"}`}>
+                  {intent === "correct" ? t.correctBadge : t.explainBadge}
+                </span>
+                <span className="text-sm text-stone-500">
+                  {currentStep ? getStepLabel(activePlan, Math.max(0, stepIndex), script) : "MVP • Darija + FR"}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    clearBoard();
+                    setStepIndex(-1);
+                    setRenderedStep(-1);
+                    setStarted(false);
+                  }}
+                  className="rounded-xl px-3 py-2 text-xs font-medium text-stone-500 hover:bg-stone-50"
+                >
+                  {t.clear}
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2 border-b border-stone-200 bg-stone-50 px-4 py-2 text-sm">
-            <span className="rounded-full bg-white px-3 py-1 text-stone-700 ring-1 ring-stone-200">
-              {mode === "lesson" ? t.explain : t.correct}
-            </span>
-            <span className="text-stone-500">
-              Step {Math.max(0, stepIndex + 1)}/{steps.length}
-            </span>
-            <div className="ml-auto flex flex-wrap gap-2">
-              <button onClick={() => { setIsPlaying(false); setStepIndex((s) => Math.max(-1, s - 1)); }} className="rounded-md border border-stone-300 bg-white px-2.5 py-1.5 hover:bg-stone-50">{t.prev}</button>
-              <button onClick={() => { if (stepIndex < 0) setStepIndex(0); setIsPlaying((p) => !p); }} className="rounded-md border border-stone-300 bg-white px-2.5 py-1.5 hover:bg-stone-50">{isPlaying ? t.pause : t.play}</button>
-              <button onClick={() => { setIsPlaying(false); setStepIndex((s) => Math.min(steps.length - 1, s + 1)); }} className="rounded-md border border-stone-300 bg-white px-2.5 py-1.5 hover:bg-stone-50">{t.next}</button>
-              <button onClick={() => { setIsPlaying(false); setStepIndex(0); }} className="rounded-md border border-stone-300 bg-white px-2.5 py-1.5 hover:bg-stone-50">{t.replay}</button>
-              <button onClick={() => { setIsPlaying(false); clearBoard(); setStepIndex(-1); setRenderedStep(-1); }} className="rounded-md border border-stone-300 bg-white px-2.5 py-1.5 hover:bg-stone-50">{t.clear}</button>
+            <div ref={boardWrapRef} className="relative h-[62vh] min-h-[520px] bg-[#fcfcfa]">
+              <div className="absolute inset-0">
+                <Tldraw
+                  onMount={(e) => {
+                    setEditor(e);
+                    e.setCurrentTool("hand");
+                  }}
+                  hideUi={false}
+                />
+              </div>
+              {!started && (
+                <div className="pointer-events-none absolute left-4 top-4 max-w-sm rounded-2xl border border-stone-200/80 bg-white/90 p-4 shadow-sm backdrop-blur">
+                  <p className="text-sm font-medium text-stone-900">{t.ready}</p>
+                  <p className="mt-2 text-xs text-stone-500">
+                    {script === "latin"
+                      ? "Ex: nktb fonction, n7seb dérivée, w lprof ywerini fin ghalat."
+                      : "مثال: نكتب fonction، نحسب la dérivée، والأستاذ يوريني فين الغلط."}
+                  </p>
+                </div>
+              )}
+              {currentStep && (
+                <div className="pointer-events-none absolute bottom-4 left-4 right-4 md:left-auto md:max-w-md">
+                  <div className="rounded-2xl border border-stone-200 bg-white/95 p-4 shadow-lg backdrop-blur">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-teal-700">
+                      {t.current} • {getStepLabel(activePlan, Math.max(0, stepIndex), script)}
+                    </p>
+                    <p className="mt-2 text-sm leading-6 text-stone-800">{(currentStep as { content_darija?: string }).content_darija}</p>
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
 
-          <div className="h-[62vh] min-h-[520px] border-b border-stone-200">
-            <Tldraw
-              onMount={(e) => {
-                setEditor(e);
-                e.setCurrentTool("hand");
-              }}
-              hideUi={false}
-            />
-          </div>
+            <div className="border-t border-stone-200 bg-stone-50/70 p-4">
+              <div className="mb-3 flex flex-wrap gap-2">
+                <button
+                  onClick={() => startIntent("explain")}
+                  className={`rounded-full px-4 py-2 text-sm font-medium transition ${intent === "explain" && started ? "bg-amber-500 text-white shadow-sm" : "bg-white text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50"}`}
+                >
+                  ✦ {t.chipExplain}
+                </button>
+                <button
+                  onClick={() => startIntent("correct")}
+                  className={`rounded-full px-4 py-2 text-sm font-medium transition ${intent === "correct" && started ? "bg-teal-700 text-white shadow-sm" : "bg-white text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50"}`}
+                >
+                  ✓ {t.chipCorrect}
+                </button>
+                <button
+                  onClick={handleHint}
+                  className="rounded-full bg-white px-4 py-2 text-sm font-medium text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50"
+                >
+                  ? {t.chipHint}
+                </button>
+                <button
+                  onClick={handlePractice}
+                  className={`rounded-full px-4 py-2 text-sm font-medium ring-1 transition ${showPractice ? "bg-stone-900 text-white ring-stone-900" : "bg-white text-stone-700 ring-stone-200 hover:bg-stone-50"}`}
+                >
+                  ↻ {t.chipPractice}
+                </button>
+              </div>
 
-          <div className="grid gap-3 border-t border-stone-100 p-4 md:grid-cols-[1fr_1fr_auto]">
-            <label className="block">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-stone-500">Problem</span>
-              <input value={problem} onChange={(e) => setProblem(e.target.value)} className="w-full rounded-xl border border-stone-300 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-teal-600" placeholder={t.promptPlaceholder} />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-stone-500">{t.answerLabel}</span>
-              <input value={attempt} onChange={(e) => setAttempt(e.target.value)} className="w-full rounded-xl border border-stone-300 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-teal-600" placeholder="f'(x)=..." />
-            </label>
-            <div className="flex items-end gap-2">
-              <button onClick={startLesson} className="rounded-xl border border-stone-300 px-4 py-3 text-sm font-medium hover:bg-stone-50">{t.explain}</button>
-              <button onClick={startCorrection} className="rounded-xl bg-stone-900 px-4 py-3 text-sm font-semibold text-white hover:bg-stone-800">{t.correct}</button>
-            </div>
-          </div>
-        </section>
-
-        <aside className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-lg font-semibold text-stone-900">Prof panel</h2>
-            <span className="rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-600">
-              {mode === "lesson" ? "Chrahli" : "S7e7 lia"}
-            </span>
-          </div>
-
-          <div className="mt-4 space-y-3 text-sm">
-            <div className="rounded-xl bg-stone-50 p-3">
-              <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">Step</p>
-              <p className="mt-1 text-stone-800">
-                {currentStep ? currentStep.content_darija : t.ready}
+              <div className="grid gap-3 lg:grid-cols-[1fr_1fr_auto]">
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-stone-500">{t.problemLabel}</span>
+                  <input
+                    value={problem}
+                    onChange={(e) => setProblem(e.target.value)}
+                    className="w-full rounded-2xl border border-stone-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                    placeholder={t.problemPlaceholder}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-stone-500">{t.attemptLabel}</span>
+                  <input
+                    value={attempt}
+                    onChange={(e) => setAttempt(e.target.value)}
+                    className="w-full rounded-2xl border border-stone-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                    placeholder={t.attemptPlaceholder}
+                  />
+                </label>
+                <div className="flex items-end">
+                  <button
+                    onClick={continueStep}
+                    className="w-full rounded-2xl bg-stone-900 px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-stone-800 lg:w-auto"
+                  >
+                    {atEnd && started ? t.done : t.continue}
+                    <span className="ml-2 text-stone-300">→</span>
+                  </button>
+                </div>
+              </div>
+              <p className="mt-2 text-xs text-stone-500">
+                {script === "latin"
+                  ? "Astuce: khtar chi chip, wmen b3d rkiz 3la 'Kmel' bach t-chouf step b step."
+                  : "نصيحة: ختار شي chip، ومن بعد ركّز على 'كمل' باش تشوف خطوة بخطوة."}
               </p>
             </div>
+          </section>
 
-            {mode === "correction" ? (
-              <>
-                <div className="rounded-xl border border-green-200 bg-green-50 p-3">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-green-700">{t.youWereRight}</p>
-                  <ul className="mt-1 list-disc space-y-1 pl-5 text-green-900">
-                    {correction.correct_parts.map((p) => (
-                      <li key={p.step_ref}>{p.note}</li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">{t.whyLabel}</p>
-                  <p className="mt-1 text-amber-950">
-                    {correction.mistake ? correction.mistake.why_wrong_darija : t.noFix}
-                  </p>
-                  {correction.mistake && (
-                    <p className="mt-2 rounded-md bg-white/70 px-2 py-1 font-mono text-xs text-amber-900">
-                      {correction.mistake.correct_rule_fr}
-                    </p>
-                  )}
-                </div>
-              </>
-            ) : (
-              <div className="rounded-xl border border-teal-200 bg-teal-50 p-3">
-                <p className="text-xs font-semibold uppercase tracking-wide text-teal-700">Lesson goal</p>
-                <p className="mt-1 text-teal-950">{lesson.title}</p>
-                <p className="mt-2 text-teal-900">Final: {lesson.final_answer}</p>
+          <aside className="space-y-4">
+            <div className="rounded-[24px] border border-stone-200 bg-white p-4 shadow-sm">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-semibold text-stone-900">{t.profCard}</h2>
+                <span className="text-xs text-stone-400">{t.confidence}: {Math.round(correction.confidence * 100)}%</span>
               </div>
-            )}
 
-            <div className="rounded-xl border border-stone-200 p-3">
-              <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">{t.hintLabel}</p>
-              <ul className="mt-2 space-y-2 text-stone-700">
+              <div className="mt-4 space-y-3">
+                <div className="rounded-2xl bg-stone-50 p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500">{t.current}</p>
+                  <p className="mt-1 text-sm leading-6 text-stone-800">
+                    {currentStep ? (currentStep as { content_darija?: string }).content_darija : t.ready}
+                  </p>
+                </div>
+
+                {intent === "correct" ? (
+                  <>
+                    <div className="rounded-2xl border border-green-200 bg-green-50 p-3">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-green-700">{t.whatRight}</p>
+                      <ul className="mt-2 space-y-1 text-sm text-green-900">
+                        {correction.correct_parts.map((p) => (
+                          <li key={p.step_ref} className="flex gap-2"><span className="mt-0.5">✓</span><span>{p.note}</span></li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-700">{t.whyLabel}</p>
+                      <p className="mt-2 text-sm leading-6 text-amber-950">
+                        {correction.mistake?.why_wrong_darija}
+                      </p>
+                      {correction.mistake && (
+                        <p className="mt-2 rounded-xl bg-white/70 px-3 py-2 font-mono text-xs text-amber-900">
+                          {correction.mistake.correct_rule_fr}
+                        </p>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-2xl border border-teal-200 bg-teal-50 p-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-teal-700">{t.ruleLabel}</p>
+                    <p className="mt-2 text-sm leading-6 text-teal-950">{lesson.title}</p>
+                    <p className="mt-2 text-sm font-medium text-teal-900">{t.finalAnswer}: {lesson.final_answer}</p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-[24px] border border-stone-200 bg-white p-4 shadow-sm">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-stone-900">{t.hintLabel}</h3>
+                <button onClick={handleHint} className="text-xs font-medium text-teal-700 hover:text-teal-800">
+                  {t.revealHint}
+                </button>
+              </div>
+              <div className="mt-3 space-y-2">
                 {visibleHints.map((h) => (
-                  <li key={h.level} className="rounded-lg bg-stone-50 px-2.5 py-2">
-                    <span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-stone-200 text-xs font-semibold text-stone-700">
+                  <div key={h.level} className="rounded-2xl bg-stone-50 px-3 py-2.5 text-sm text-stone-700">
+                    <span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-stone-200 text-[11px] font-semibold text-stone-700">
                       {h.level}
                     </span>
                     {h.hint}
-                  </li>
+                  </div>
                 ))}
-              </ul>
+              </div>
             </div>
 
-            <div className="rounded-xl border border-stone-200 p-3">
-              <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">{t.similarLabel}</p>
-              <p className="mt-1 text-stone-800">{(activePlan.type === "lesson_plan" ? activePlan.practice?.prompt : activePlan.similar_exercise.prompt) ?? ""}</p>
+            <div className={`rounded-[24px] border p-4 shadow-sm transition ${showPractice ? "border-teal-200 bg-teal-50/40" : "border-stone-200 bg-white"}`}>
+              <h3 className="text-sm font-semibold text-stone-900">{t.practiceLabel}</h3>
+              <p className="mt-2 text-sm leading-6 text-stone-700">
+                <span className="font-medium text-stone-500">{t.practicePrompt} </span>
+                {practiceText}
+              </p>
+              {showPractice && (
+                <p className="mt-3 text-xs text-teal-700">
+                  {script === "latin" ? "Welleh mzyan — 7awel t7ello f lboard." : "مزيان — حاول تحلو ف اللوحة."}
+                </p>
+              )}
             </div>
-
-            <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2 text-xs text-stone-500">
-              <span>{t.confidence}: {Math.round(correction.confidence * 100)}%</span>
-              <span>{script === "latin" ? "Darija + FR" : "Ø§Ù„Ø¯Ø§Ø±Ø¬Ø© + FR"}</span>
-            </div>
-          </div>
-        </aside>
+          </aside>
+        </div>
       </div>
     </main>
   );
