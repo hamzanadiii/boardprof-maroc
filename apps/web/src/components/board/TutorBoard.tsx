@@ -296,8 +296,8 @@ export default function TutorBoard() {
     <main className="h-screen w-screen overflow-hidden bg-[#f7f6f3] text-stone-900" dir={script === "arabic" ? "rtl" : "ltr"}>
       <div className="flex h-full flex-col">
         {/* Top bar */}
-        <header className="z-30 flex min-h-[60px] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[#e7e5e0] bg-[#fbfaf7]/95 px-3 py-2 backdrop-blur-md sm:px-5">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-4">
+        <header className="z-30 flex min-h-[56px] shrink-0 items-center justify-between gap-2 border-b border-[#e7e5e0] bg-[#fbfaf7]/95 px-3 py-2 backdrop-blur-md sm:px-5">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-4">
             <div className="flex min-w-0 items-center gap-2.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-stone-900 text-white shadow-[0_1px_2px_rgba(28,25,23,0.18)]">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -307,33 +307,50 @@ export default function TutorBoard() {
               </div>
               <div className="min-w-0">
                 <span className="block truncate text-[15px] font-semibold leading-tight tracking-[-0.01em] text-stone-900">{t.brand}</span>
-                <span className="hidden text-[11px] text-stone-400 sm:block">Math · 2BAC PC</span>
+                <span className="hidden text-[11px] text-stone-400 sm:block">Math ? 2BAC PC</span>
               </div>
             </div>
             <span className="hidden h-6 w-px shrink-0 bg-stone-200 md:block" />
             <div className="hidden min-w-0 items-center gap-2 md:flex">
               <span className="shrink-0 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[10px] font-semibold tracking-[0.06em] text-stone-500">2BAC PC</span>
-              <span className="truncate text-[13px] text-stone-500">{"Dérivation et étude des fonctions"}</span>
+              <span className="truncate text-[13px] text-stone-500">{"D?rivation et ?tude des fonctions"}</span>
             </div>
           </div>
 
-          <div className="flex min-w-0 basis-full items-center gap-2 md:hidden">
-            <span className="shrink-0 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[10px] font-semibold tracking-[0.06em] text-stone-500">2BAC PC</span>
-            <span className="truncate text-[12px] text-stone-500">{"Dérivation et étude des fonctions"}</span>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+            {stepIndex < 0 && (
+              <div className="flex items-center gap-1 sm:gap-1.5">
+                <button
+                  onClick={() => start("explain")}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200/80 bg-amber-50/70 px-2.5 py-2 text-[12px] font-semibold text-amber-900 transition hover:bg-amber-100/80 sm:px-3"
+                  title={t.explain}
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
+                  <span className="hidden sm:inline">{t.explain}</span>
+                  <span className="sm:hidden">{script === "latin" ? "Fhem" : "افهم"}</span>
+                </button>
+                <button
+                  onClick={() => start("correct")}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200/80 bg-teal-50/70 px-2.5 py-2 text-[12px] font-semibold text-teal-900 transition hover:bg-teal-100/80 sm:px-3"
+                  title={t.correct}
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-teal-500" aria-hidden="true" />
+                  <span className="hidden sm:inline">{t.correct}</span>
+                  <span className="sm:hidden">{script === "latin" ? "S7e7" : "صحّح"}</span>
+                </button>
+              </div>
+            )}
             <div className="flex items-center rounded-xl border border-stone-200/90 bg-stone-100/70 p-0.5">
               <button
                 onClick={() => setScript("latin")}
-                className={`rounded-[10px] px-2.5 py-1.5 text-[12px] font-medium transition sm:px-3 ${script === "latin" ? "bg-white text-stone-900 shadow-sm ring-1 ring-stone-200/60" : "text-stone-500 hover:text-stone-800"}`}
+                className={`rounded-[10px] px-2 py-1.5 text-[12px] font-medium transition sm:px-3 ${script === "latin" ? "bg-white text-stone-900 shadow-sm ring-1 ring-stone-200/60" : "text-stone-500 hover:text-stone-800"}`}
                 aria-pressed={script === "latin"}
               >
-                Latina
+                <span className="sm:hidden">La</span><span className="hidden sm:inline">Latina</span>
               </button>
               <button
                 onClick={() => setScript("arabic")}
-                className={`rounded-[10px] px-2.5 py-1.5 text-[12px] font-medium transition sm:px-3 ${script === "arabic" ? "bg-white text-stone-900 shadow-sm ring-1 ring-stone-200/60" : "text-stone-500 hover:text-stone-800"}`}
+                className={`rounded-[10px] px-2 py-1.5 text-[12px] font-medium transition sm:px-3 ${script === "arabic" ? "bg-white text-stone-900 shadow-sm ring-1 ring-stone-200/60" : "text-stone-500 hover:text-stone-800"}`}
                 aria-pressed={script === "arabic"}
               >
                 {"العربية"}
@@ -431,81 +448,7 @@ export default function TutorBoard() {
             </div>
           )}
 
-          {/* Ready overlay */}
-          {stepIndex < 0 && (
-            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-4 sm:p-8">
-              <div className="pointer-events-auto w-full max-w-[440px]">
-                <div className="rounded-[28px] border border-stone-200/70 bg-[#fcfcfa]/92 px-6 py-8 text-center shadow-[0_8px_40px_rgba(28,25,23,0.08),0_1px_2px_rgba(28,25,23,0.04)] backdrop-blur-md sm:px-10 sm:py-10">
-                  <div className="mx-auto flex h-[58px] w-[58px] items-center justify-center rounded-[18px] bg-stone-900 text-white shadow-[0_6px_16px_rgba(28,25,23,0.18)]">
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <path d="M4 7.5 12 3l8 4.5-8 4.5-8-4.5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-                      <path d="m7 9.3 5 2.8 5-2.8v4.9c0 .4-.2.8-.6 1L13 17c-.6.3-1.4.3-2 0l-3.4-1.8c-.4-.2-.6-.6-.6-1V9.3Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-                    </svg>
-                  </div>
-
-                  <p className="mt-6 text-[11px] font-semibold uppercase tracking-[0.32em] text-stone-400">BoardProf</p>
-                  <h2 className="mt-3 text-[32px] font-semibold leading-[1.15] tracking-[-0.025em] text-stone-900 sm:text-[38px]">{t.readyTitle}</h2>
-                  <p className="mx-auto mt-3.5 max-w-[320px] text-[14px] leading-7 text-stone-500">{t.readyBody}</p>
-
-                  <div className="mt-8 space-y-2.5 text-start">
-                    <button
-                      onClick={() => start("explain")}
-                      className="group flex w-full items-center gap-3.5 rounded-2xl border border-stone-200/90 bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(28,25,23,0.04)] transition duration-150 hover:-translate-y-px hover:border-amber-200 hover:bg-amber-50/40 hover:shadow-[0_8px_20px_rgba(180,120,40,0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 active:translate-y-0"
-                    >
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] bg-amber-50 text-amber-700 ring-1 ring-amber-100/80 transition group-hover:bg-amber-100">
-                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                          <path d="M9.5 9a2.8 2.8 0 1 1 4.3 2.3c-.8.5-1.3 1-1.3 1.9V14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-                          <path d="M12 17h.01" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-                          <circle cx="12" cy="12" r="8.25" stroke="currentColor" strokeWidth="1.7" />
-                        </svg>
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[15px] font-semibold tracking-[-0.01em] text-stone-900">{t.explain}</span>
-                        <span className="mt-0.5 block text-[12px] leading-5 text-stone-500">
-                          {script === "latin" ? "Nchrah lik step by step" : "نشرح ليك خطوة بخطوة"}
-                        </span>
-                      </span>
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-stone-400 transition group-hover:translate-x-0.5 group-hover:text-stone-600 rtl:group-hover:-translate-x-0.5">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                          <path d="m9 6 6 6-6 6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-                        </svg>
-                      </span>
-                    </button>
-
-                    <button
-                      onClick={() => start("correct")}
-                      className="group flex w-full items-center gap-3.5 rounded-2xl border border-stone-200/90 bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(28,25,23,0.04)] transition duration-150 hover:-translate-y-px hover:border-teal-200 hover:bg-teal-50/35 hover:shadow-[0_8px_20px_rgba(15,118,110,0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-300 active:translate-y-0"
-                    >
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] bg-teal-50 text-teal-700 ring-1 ring-teal-100/80 transition group-hover:bg-teal-100">
-                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                          <path d="m7 12.5 3.2 3.2L17.5 8.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                          <circle cx="12" cy="12" r="8.25" stroke="currentColor" strokeWidth="1.7" />
-                        </svg>
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[15px] font-semibold tracking-[-0.01em] text-stone-900">{t.correct}</span>
-                        <span className="mt-0.5 block text-[12px] leading-5 text-stone-500">
-                          {script === "latin" ? "Nlqa lghalat o ns7ho" : "نلقاو الغلط و نصحّحوه"}
-                        </span>
-                      </span>
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-stone-400 transition group-hover:translate-x-0.5 group-hover:text-stone-600 rtl:group-hover:-translate-x-0.5">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                          <path d="m9 6 6 6-6 6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-                        </svg>
-                      </span>
-                    </button>
-                  </div>
-
-                  <div className="mt-7 flex items-center justify-center gap-2 text-[12px] text-stone-400">
-                    <span className="h-px w-8 bg-stone-200" aria-hidden="true" />
-                    <span>{script === "latin" ? "Ola khtar mn lisser · t9der tkteb o t7rrek f l-bord" : "أو اختار من اليسار · تقدر تكتب و تحرّك فـ اللوحة"}</span>
-                    <span className="h-px w-8 bg-stone-200" aria-hidden="true" />
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
+          {/* Ready state: board stays clean; actions are in the top bar. */}
 
           {currentStep && (
             <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 w-[min(760px,calc(100%-1.5rem))] -translate-x-1/2 sm:bottom-5 sm:w-[min(760px,calc(100%-2rem))]" dir={script === "arabic" ? "rtl" : "ltr"}>

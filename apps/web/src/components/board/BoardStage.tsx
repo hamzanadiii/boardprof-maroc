@@ -751,7 +751,7 @@ export function BoardStage({
             e.stopPropagation();
           }}
           onPointerDown={(e) => e.stopPropagation()}
-          placeholder="Écris ici..."
+          placeholder="?cris ici..."
           style={{
             position: "absolute",
             left: (textEditor.x - camera.x) * camera.z,
@@ -776,15 +776,15 @@ export function BoardStage({
       {/* left toolbar */}
       <div className="pointer-events-none absolute left-3 top-1/2 z-30 -translate-y-1/2 hidden md:block" data-board-ui="true">
         <div className="pointer-events-auto flex flex-col gap-1 rounded-2xl border border-stone-200/80 bg-white/95 p-1.5 shadow-[0_8px_28px_rgba(28,25,23,0.10)] backdrop-blur-md">
-          <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="Sélection (V) — déplacer les objets" icon={<IconSelect />} />
+          <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="S?lection (V) ? d?placer les objets" icon={<IconSelect />} />
           <ToolBtn active={effectiveTool === "hand"} onClick={() => setTool("hand")} label="Main (H / Espace) — naviguer" icon={<IconHand />} />
           <div className="my-0.5 h-px bg-stone-200" />
           <ToolBtn active={effectiveTool === "pen"} onClick={() => setTool("pen")} label="Crayon (P)" icon={<IconPen />} />
           <ToolBtn active={effectiveTool === "line"} onClick={() => setTool("line")} label="Ligne (L)" icon={<IconLine />} />
-          <ToolBtn active={effectiveTool === "arrow"} onClick={() => setTool("arrow")} label="Flèche (A)" icon={<IconArrow />} />
+          <ToolBtn active={effectiveTool === "arrow"} onClick={() => setTool("arrow")} label="Fl?che (A)" icon={<IconArrow />} />
           <ToolBtn active={effectiveTool === "rect"} onClick={() => setTool("rect")} label="Rectangle (R)" icon={<IconRect />} />
           <ToolBtn active={effectiveTool === "ellipse"} onClick={() => setTool("ellipse")} label="Cercle (O)" icon={<IconEllipse />} />
-          <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T) — cliquer pour écrire" icon={<IconText />} />
+          <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T) — cliquer pour ?crire" icon={<IconText />} />
           <div className="my-0.5 h-px bg-stone-200" />
           <ToolBtn active={effectiveTool === "eraser"} onClick={() => setTool("eraser")} label="Gomme (E)" icon={<IconEraser />} />
         </div>
@@ -821,7 +821,7 @@ export function BoardStage({
           </div>
           <div className="mx-1 h-5 w-px bg-stone-200" />
           <button onClick={undo} className="rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800" title="Annuler (Ctrl+Z)">Annuler</button>
-          <button onClick={redo} className="rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800" title="Rétablir (Ctrl+Y)">Rétablir</button>
+          <button onClick={redo} className="rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800" title="R?tablir (Ctrl+Y)">R?tablir</button>
           <button
             onClick={clearEdits}
             className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 transition hover:bg-red-50 hover:text-red-600"
@@ -838,12 +838,12 @@ export function BoardStage({
       {/* mobile toolbar */}
       <div className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3 md:hidden ${items.length > 0 ? "bottom-[210px]" : "bottom-4"}`} data-board-ui="true">
         <div className="pointer-events-auto flex items-center gap-1 overflow-x-auto rounded-2xl border border-stone-200/80 bg-white/95 p-1.5 shadow-[0_8px_28px_rgba(28,25,23,0.10)] backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="Sélection (V)" icon={<IconSelect />} />
+          <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="S?lection (V)" icon={<IconSelect />} />
           <ToolBtn active={effectiveTool === "hand"} onClick={() => setTool("hand")} label="Main (H)" icon={<IconHand />} />
           <div className="mx-0.5 h-6 w-px shrink-0 bg-stone-200" />
           <ToolBtn active={effectiveTool === "pen"} onClick={() => setTool("pen")} label="Crayon (P)" icon={<IconPen />} />
           <ToolBtn active={effectiveTool === "line"} onClick={() => setTool("line")} label="Ligne (L)" icon={<IconLine />} />
-          <ToolBtn active={effectiveTool === "arrow"} onClick={() => setTool("arrow")} label="Flèche (A)" icon={<IconArrow />} />
+          <ToolBtn active={effectiveTool === "arrow"} onClick={() => setTool("arrow")} label="Fl?che (A)" icon={<IconArrow />} />
           <ToolBtn active={effectiveTool === "rect"} onClick={() => setTool("rect")} label="Rectangle (R)" icon={<IconRect />} />
           <ToolBtn active={effectiveTool === "ellipse"} onClick={() => setTool("ellipse")} label="Cercle (O)" icon={<IconEllipse />} />
           <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T)" icon={<IconText />} />
