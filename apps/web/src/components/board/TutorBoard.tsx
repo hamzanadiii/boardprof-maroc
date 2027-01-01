@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BoardAction, CorrectionPlan, DarijaScript, LessonPlan } from "@/types/tutor";
@@ -105,6 +105,21 @@ function getStepLabel(plan: LessonPlan | CorrectionPlan, index: number, script: 
 }
 
 type Progress = { actionIndex: number; char: number; done: boolean };
+type Speed = 0.75 | 1 | 1.5;
+
+function isTextAction(action: BoardAction) {
+  return action.action === "write_text" || action.action === "write_latex" || action.action === "note";
+}
+
+function actionCharBudget(action: BoardAction) {
+  const full = displayTextForAction(action);
+  return Math.min(full.length, 42);
+}
+
+function actionCharStepMs(action: BoardAction) {
+  const full = displayTextForAction(action);
+  return full.length > 40 ? 18 : 28;
+}
 
 export default function TutorBoard() {
   const [script, setScript] = useState<DarijaScript>("latin");
@@ -114,6 +129,8 @@ export default function TutorBoard() {
   const [showAnswer, setShowAnswer] = useState(false);
   const [isWriting, setIsWriting] = useState(false);
   const [progress, setProgress] = useState<Progress>({ actionIndex: 999, char: 999999, done: true });
+  const [speed, setSpeed] = useState<Speed>(1);
+  const [paused, setPaused] = useState(false);
 
   const t = ui[script];
   const lesson = useMemo(() => getM1Lesson(script), [script]);
@@ -125,6 +142,13 @@ export default function TutorBoard() {
 
   const runRef = useRef(0);
   const timersRef = useRef<number[]>([]);
+  const speedRef = useRef<Speed>(1);
+  const pausedRef = useRef(false);
+  const progressRef = useRef<Progress>({ actionIndex: 999, char: 999999, done: true });
+
+  useEffect(() => { speedRef.current = speed; }, [speed]);
+  useEffect(() => { pausedRef.current = paused; }, [paused]);
+  useEffect(() => { progressRef.current = progress; }, [progress]);
 
   const clearTimers = useCallback(() => {
     for (const id of timersRef.current) window.clearTimeout(id);
@@ -139,63 +163,115 @@ export default function TutorBoard() {
 
   useEffect(() => () => clearTimers(), [clearTimers]);
 
+  const currentActions = useMemo(() => {
+    if (stepIndex < 0) return [] as BoardAction[];
+    return ((steps[stepIndex] as { board_actions?: BoardAction[] })?.board_actions ?? []).filter((a) => a.action !== "pause");
+  }, [steps, stepIndex]);
+
+  const startRun = useCallback((actions: BoardAction[], start: Progress, runId: number) => {
+    clearTimers();
+    setIsWriting(true);
+    let t = 0;
+    const scaled = (ms: number) => Math.max(0, Math.round(ms / speedRef.current));
+    const gap = () => scaled(420);
+
+    const push = (fn: () => void, ms: number) => {
+      t += scaled(ms);
+      schedule(() => {
+        if (runRef.current !== runId || pausedRef.current) return;
+        fn();
+      }, t);
+    };
+
+    const showActionDone = (j: number) => {
+      const action = actions[j];
+      if (!action) return;
+      if (isTextAction(action)) {
+        const full = displayTextForAction(action);
+        setProgress({ actionIndex: j, char: full.length, done: false });
+      } else {
+        setProgress({ actionIndex: j, char: 999999, done: false });
+      }
+    };
+
+    let j0 = Math.max(0, start.actionIndex);
+    if (actions.length === 0) {
+      setIsWriting(false);
+      setProgress({ actionIndex: 999, char: 999999, done: true });
+      return;
+    }
+
+    if (start.actionIndex < 0) {
+      j0 = 0;
+      t = 0;
+    }
+
+    // Resume within a text action
+    if (start.actionIndex >= 0 && start.actionIndex < actions.length) {
+      const a = actions[start.actionIndex];
+      const full = isTextAction(a) ? displayTextForAction(a) : "";
+      const actionDone = start.done || (isTextAction(a) ? start.char >= full.length : start.char >= 999999);
+      if (isTextAction(a) && !actionDone) {
+        const total = actionCharBudget(a);
+        const stepMs = actionCharStepMs(a);
+        const alreadyChars = Math.max(0, Math.min(start.char, full.length));
+        const alreadyK = total === 0 ? total : Math.min(total, Math.floor((alreadyChars / Math.max(1, full.length)) * total));
+        setProgress({ actionIndex: start.actionIndex, char: alreadyChars, done: false });
+        for (let k = alreadyK + 1; k <= total; k++) {
+          const chars = Math.ceil((k / total) * full.length);
+          push(() => setProgress({ actionIndex: start.actionIndex, char: chars, done: false }), stepMs);
+        }
+        push(() => showActionDone(start.actionIndex), 0);
+        t += gap();
+        j0 = start.actionIndex + 1;
+      } else {
+        j0 = start.actionIndex + 1;
+      }
+    }
+
+    for (let j = j0; j < actions.length; j++) {
+      const action = actions[j];
+      if (isTextAction(action)) {
+        const full = displayTextForAction(action);
+        const total = actionCharBudget(action);
+        const stepMs = actionCharStepMs(action);
+        push(() => setProgress({ actionIndex: j, char: 0, done: false }), 60);
+        for (let k = 1; k <= total; k++) {
+          const chars = Math.ceil((k / total) * full.length);
+          push(() => setProgress({ actionIndex: j, char: chars, done: false }), stepMs);
+        }
+        push(() => showActionDone(j), 0);
+        t += gap();
+      } else {
+        push(() => setProgress({ actionIndex: j, char: 999999, done: false }), 0);
+        t += gap();
+      }
+    }
+
+    schedule(() => {
+      if (runRef.current !== runId || pausedRef.current) return;
+      setIsWriting(false);
+      setProgress({ actionIndex: 999, char: 999999, done: true });
+    }, t + scaled(80));
+  }, [clearTimers, schedule]);
+
   // Animation: reveal current step action-by-action, typing text actions.
   useEffect(() => {
     if (stepIndex < 0) {
       clearTimers();
       runRef.current++;
       setIsWriting(false);
+      setPaused(false);
       setProgress({ actionIndex: 999, char: 999999, done: true });
       return;
     }
     clearTimers();
     const runId = ++runRef.current;
-    const actions = ((steps[stepIndex] as { board_actions?: BoardAction[] })?.board_actions ?? []).filter((a) => a.action !== "pause");
     setIsWriting(true);
-    setProgress({ actionIndex: -1, char: 0, done: false });
-
-    let t = 0;
-    const gap = 420;
-    actions.forEach((action, j) => {
-      const isText = action.action === "write_text" || action.action === "write_latex" || action.action === "note";
-      if (isText) {
-        const full = displayTextForAction(action);
-        const total = Math.min(full.length, 42);
-        const stepMs = full.length > 40 ? 18 : 28;
-        // start this action (empty)
-        schedule(() => {
-          if (runRef.current !== runId) return;
-          setProgress({ actionIndex: j, char: 0, done: false });
-        }, t);
-        t += 60;
-        for (let k = 1; k <= total; k++) {
-          const chars = Math.ceil((k / total) * full.length);
-          schedule(() => {
-            if (runRef.current !== runId) return;
-            setProgress({ actionIndex: j, char: chars, done: false });
-          }, t + k * stepMs);
-        }
-        t += total * stepMs;
-        schedule(() => {
-          if (runRef.current !== runId) return;
-          setProgress({ actionIndex: j, char: full.length, done: false });
-        }, t);
-        t += gap;
-      } else {
-        schedule(() => {
-          if (runRef.current !== runId) return;
-          setProgress({ actionIndex: j, char: 999999, done: false });
-        }, t);
-        t += gap;
-      }
-    });
-
-    schedule(() => {
-      if (runRef.current !== runId) return;
-      setIsWriting(false);
-      setProgress({ actionIndex: 999, char: 999999, done: true });
-    }, t + 80);
-
+    setPaused(false);
+    const start: Progress = { actionIndex: -1, char: 0, done: false };
+    setProgress(start);
+    startRun(currentActions, start, runId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stepIndex, intent, script]);
 
@@ -206,6 +282,7 @@ export default function TutorBoard() {
     clearTimers();
     runRef.current++;
     setIsWriting(false);
+    setPaused(false);
   }, [script, clearTimers]);
 
   const start = (next: SessionIntent) => {
@@ -215,17 +292,21 @@ export default function TutorBoard() {
     setStepIndex(0);
   };
 
+  const finishStepNow = useCallback(() => {
+    clearTimers();
+    runRef.current++;
+    setIsWriting(false);
+    setPaused(false);
+    setProgress({ actionIndex: 999, char: 999999, done: true });
+  }, [clearTimers]);
+
   const goNext = () => {
     if (stepIndex < 0) {
       setStepIndex(0);
       return;
     }
     if (isWriting) {
-      // skip animation
-      clearTimers();
-      runRef.current++;
-      setIsWriting(false);
-      setProgress({ actionIndex: 999, char: 999999, done: true });
+      finishStepNow();
       return;
     }
     if (stepIndex < steps.length - 1) setStepIndex((s) => s + 1);
@@ -237,14 +318,100 @@ export default function TutorBoard() {
     clearTimers();
     runRef.current++;
     setIsWriting(false);
+    setPaused(false);
     setStepIndex(-1);
     window.setTimeout(() => setStepIndex(i), 0);
+  };
+
+  const pausePlayback = () => {
+    if (!isWriting || paused) return;
+    clearTimers();
+    pausedRef.current = true;
+    setPaused(true);
+  };
+
+  const resumePlayback = () => {
+    if (!isWriting || !paused) return;
+    const runId = ++runRef.current;
+    pausedRef.current = false;
+    setPaused(false);
+    startRun(currentActions, progressRef.current, runId);
+  };
+
+  const replayCurrentAction = () => {
+    if (stepIndex < 0 || currentActions.length === 0) return;
+    const currentIdx = progressRef.current.done
+      ? Math.max(0, currentActions.length - 1)
+      : Math.max(0, Math.min(progressRef.current.actionIndex, currentActions.length - 1));
+    const runId = ++runRef.current;
+    clearTimers();
+    setPaused(false);
+    pausedRef.current = false;
+    setIsWriting(true);
+    // Keep previous actions visible, then replay the selected one.
+    setProgress({ actionIndex: Math.max(-1, currentIdx - 1), char: 999999, done: false });
+    startRun(currentActions, { actionIndex: currentIdx - 1, char: 999999, done: false }, runId);
+  };
+
+  const goPrevAction = () => {
+    if (stepIndex < 0 || currentActions.length === 0) return;
+    const target = Math.max(-1, (progressRef.current.done ? currentActions.length - 1 : progressRef.current.actionIndex) - 1);
+    clearTimers();
+    runRef.current++;
+    setPaused(false);
+    pausedRef.current = false;
+    setIsWriting(false);
+    if (target < 0) {
+      setProgress({ actionIndex: -1, char: 0, done: false });
+      return;
+    }
+    if (target >= currentActions.length - 1) {
+      setProgress({ actionIndex: 999, char: 999999, done: true });
+    } else {
+      setProgress({ actionIndex: target, char: 999999, done: false });
+    }
+  };
+
+  const goNextAction = () => {
+    if (stepIndex < 0 || currentActions.length === 0) return;
+    if (progressRef.current.done) {
+      goNext();
+      return;
+    }
+    clearTimers();
+    runRef.current++;
+    setPaused(false);
+    pausedRef.current = false;
+    const curr = progressRef.current.actionIndex;
+    if (curr < 0) {
+      setIsWriting(false);
+      if (currentActions.length === 1) setProgress({ actionIndex: 999, char: 999999, done: true });
+      else setProgress({ actionIndex: 0, char: 999999, done: false });
+      return;
+    }
+    const action = currentActions[curr];
+    const fullLen = action ? displayTextForAction(action).length : 0;
+    const isMidText = isTextAction(action) && progressRef.current.char < fullLen;
+    if (isMidText) {
+      setIsWriting(false);
+      if (curr >= currentActions.length - 1) setProgress({ actionIndex: 999, char: 999999, done: true });
+      else setProgress({ actionIndex: curr, char: 999999, done: false });
+      return;
+    }
+    const target = Math.min(currentActions.length - 1, curr + 1);
+    setIsWriting(false);
+    if (target >= currentActions.length - 1) {
+      setProgress({ actionIndex: 999, char: 999999, done: true });
+    } else {
+      setProgress({ actionIndex: target, char: 999999, done: false });
+    }
   };
 
   const onClear = () => {
     clearTimers();
     runRef.current++;
     setIsWriting(false);
+    setPaused(false);
     setStepIndex(-1);
   };
 
@@ -291,6 +458,9 @@ export default function TutorBoard() {
   }, [steps, stepIndex, progress]);
 
   const visibleHints = correction.hint_ladder.slice(0, revealedHints);
+  const actionCount = currentActions.length;
+  const shownActionCount = progress.done ? actionCount : Math.max(0, Math.min(actionCount, progress.actionIndex + 1));
+  const currentActionNumber = actionCount === 0 ? 0 : Math.max(1, Math.min(actionCount, shownActionCount || 1));
 
   return (
     <main className="h-screen w-screen overflow-hidden bg-[#f7f6f3] text-stone-900" dir={script === "arabic" ? "rtl" : "ltr"}>
@@ -428,6 +598,8 @@ export default function TutorBoard() {
                           clearTimers();
                           runRef.current++;
                           setIsWriting(false);
+                          setPaused(false);
+                          pausedRef.current = false;
                           setStepIndex(index);
                         }}
                         className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-start transition ${
@@ -451,11 +623,11 @@ export default function TutorBoard() {
           {/* Ready state: board stays clean; actions are in the top bar. */}
 
           {currentStep && (
-            <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 w-[min(760px,calc(100%-1.5rem))] -translate-x-1/2 sm:bottom-5 sm:w-[min(760px,calc(100%-2rem))]" dir={script === "arabic" ? "rtl" : "ltr"}>
-              <div className="pointer-events-auto rounded-[24px] border border-stone-200/80 bg-[#fcfcfa]/96 p-3.5 shadow-[0_10px_40px_rgba(28,25,23,0.12)] backdrop-blur-md sm:p-4">
+            <div className="pointer-events-none absolute inset-x-2 bottom-2 z-20 sm:inset-x-auto sm:bottom-5 sm:left-1/2 sm:w-[min(760px,calc(100%-2rem))] sm:-translate-x-1/2" dir={script === "arabic" ? "rtl" : "ltr"}>
+              <div className="pointer-events-auto rounded-[22px] border border-stone-200/80 bg-[#fcfcfa]/96 p-3 shadow-[0_10px_40px_rgba(28,25,23,0.12)] backdrop-blur-md sm:rounded-[24px] sm:p-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-                  <div className="flex min-w-0 flex-1 items-start gap-3">
-                    <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-600 text-[13px] font-bold text-white shadow-sm">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:gap-3">
+                    <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-teal-600 text-[12px] font-bold text-white shadow-sm sm:h-9 sm:w-9 sm:text-[13px]">
                       {stepIndex + 1}
                     </div>
                     <div className="min-w-0 flex-1">
@@ -463,14 +635,17 @@ export default function TutorBoard() {
                         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-teal-700">
                           {getStepLabel(activePlan, stepIndex, script)}
                         </p>
+                        <span className="rounded-md bg-stone-100 px-1.5 py-0.5 text-[10px] font-medium text-stone-500">
+                          {currentActionNumber}/{Math.max(1, actionCount)}
+                        </span>
                         {isWriting && (
                           <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-400">
-                            <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-teal-500" />
-                            {t.writing}
+                            <span className={`inline-block h-1.5 w-1.5 rounded-full ${paused ? "bg-amber-500" : "animate-pulse bg-teal-500"}`} />
+                            {paused ? "Pause" : t.writing}
                           </span>
                         )}
                       </div>
-                      <p className="mt-1.5 text-[15px] leading-7 text-stone-800 sm:text-[17px] sm:leading-8">
+                      <p className="mt-1.5 text-[14px] leading-6 text-stone-800 sm:text-[17px] sm:leading-8">
                         {(currentStep as { content_darija?: string }).content_darija}
                       </p>
 
@@ -487,24 +662,85 @@ export default function TutorBoard() {
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center justify-end gap-2 self-end sm:self-start sm:ps-1">
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 self-end sm:max-w-[280px] sm:self-start sm:ps-1">
+                    <div className="mr-auto flex items-center gap-1 sm:mr-0">
+                      <button
+                        onClick={goPrevAction}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-stone-500 transition hover:bg-stone-100 hover:text-stone-800"
+                        title="Action pr?c?dente"
+                        aria-label="Action pr?c?dente"
+                      >
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M15 19l-7-7 7-7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                      </button>
+                      <button
+                        onClick={() => (paused ? resumePlayback() : pausePlayback())}
+                        className={`inline-flex h-9 w-9 items-center justify-center rounded-xl transition ${paused ? "bg-amber-50 text-amber-700 hover:bg-amber-100" : "text-stone-500 hover:bg-stone-100 hover:text-stone-800"}`}
+                        title={paused ? "Reprendre" : "Pause"}
+                        aria-label={paused ? "Reprendre" : "Pause"}
+                      >
+                        {paused ? (
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5l11 7-11 7V5z"/></svg>
+                        ) : (
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3v14H7zM14 5h3v14h-3z"/></svg>
+                        )}
+                      </button>
+                      <button
+                        onClick={goNextAction}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-stone-500 transition hover:bg-stone-100 hover:text-stone-800"
+                        title="Action suivante"
+                        aria-label="Action suivante"
+                      >
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 5l7 7-7 7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center rounded-xl border border-stone-200/90 bg-stone-100/60 p-0.5">
+                      {([0.75, 1, 1.5] as Speed[]).map((s) => (
+                        <button
+                          key={s}
+                          onClick={() => {
+                            if (s === speed) return;
+                            setSpeed(s);
+                            speedRef.current = s;
+                            if (isWriting && !pausedRef.current && stepIndex >= 0) {
+                              const runId = ++runRef.current;
+                              startRun(currentActions, progressRef.current, runId);
+                            }
+                          }}
+                          className={`rounded-[9px] px-2 py-1.5 text-[11px] font-semibold transition ${speed === s ? "bg-white text-stone-900 shadow-sm ring-1 ring-stone-200/60" : "text-stone-500 hover:text-stone-800"}`}
+                          aria-pressed={speed === s}
+                          title={`Vitesse ${s}x`}
+                        >
+                          {s}x
+                        </button>
+                      ))}
+                    </div>
+
                     <button
                       onClick={() => setRevealedHints((h) => Math.min(correction.hint_ladder.length, h + 1))}
-                      className="rounded-xl px-3 py-2 text-[12px] font-medium text-amber-700 transition hover:bg-amber-50"
+                      className="rounded-xl px-2.5 py-2 text-[12px] font-medium text-amber-700 transition hover:bg-amber-50"
                       title={t.hint}
                     >
                       {"\uD83D\uDCA1"}
                     </button>
                     <button
                       onClick={goReplay}
-                      className="rounded-xl px-3 py-2 text-[13px] font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-800"
+                      className="rounded-xl px-2.5 py-2 text-[13px] font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-800"
                       title={t.replay}
                     >
                       {"\u21BA"}
                     </button>
                     <button
+                      onClick={replayCurrentAction}
+                      className="rounded-xl px-2 py-2 text-[11px] font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-800"
+                      title="Rejouer l'action"
+                      aria-label="Rejouer l'action"
+                    >
+                      {"? action"}
+                    </button>
+                    <button
                       onClick={goNext}
-                      className="inline-flex items-center gap-2 rounded-xl bg-stone-900 px-4 py-2.5 text-[13px] font-semibold text-white shadow-sm transition hover:bg-stone-800 active:scale-[0.99]"
+                      className="inline-flex items-center gap-2 rounded-xl bg-stone-900 px-3.5 py-2.5 text-[13px] font-semibold text-white shadow-sm transition hover:bg-stone-800 active:scale-[0.99] sm:px-4"
                     >
                       {atEnd && !isWriting ? t.done : t.continue}
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" className="opacity-70" aria-hidden="true">
@@ -514,22 +750,54 @@ export default function TutorBoard() {
                   </div>
                 </div>
 
-                <div className="mt-3 flex items-center gap-1.5 ps-0 sm:ps-12">
-                  {steps.map((_, i) => (
-                    <button
-                      key={i}
-                      onClick={() => {
-                        clearTimers();
-                        runRef.current++;
-                        setIsWriting(false);
-                        setStepIndex(i);
-                      }}
-                      className={`h-1.5 rounded-full transition-all ${
-                        i === stepIndex ? "w-7 bg-teal-600" : i < stepIndex ? "w-3 bg-stone-700" : "w-3 bg-stone-200 hover:bg-stone-300"
-                      }`}
-                      aria-label={`Step ${i + 1}`}
-                    />
-                  ))}
+                <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-1.5 ps-0 sm:ps-11">
+                    {steps.map((_, i) => (
+                      <button
+                        key={i}
+                        onClick={() => {
+                          clearTimers();
+                          runRef.current++;
+                          setIsWriting(false);
+                          setPaused(false);
+                          pausedRef.current = false;
+                          setStepIndex(i);
+                        }}
+                        className={`h-1.5 rounded-full transition-all ${
+                          i === stepIndex ? "w-7 bg-teal-600" : i < stepIndex ? "w-3 bg-stone-700" : "w-3 bg-stone-200 hover:bg-stone-300"
+                        }`}
+                        aria-label={`Step ${i + 1}`}
+                      />
+                    ))}
+                  </div>
+
+                  {actionCount > 0 && (
+                    <div className="flex items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                      {currentActions.map((_, i) => {
+                        const shown = progress.done || i < shownActionCount;
+                        const active = !progress.done && i === progress.actionIndex;
+                        return (
+                          <button
+                            key={i}
+                            onClick={() => {
+                              clearTimers();
+                              runRef.current++;
+                              setPaused(false);
+                              pausedRef.current = false;
+                              setIsWriting(false);
+                              const isLast = i >= currentActions.length - 1;
+                              setProgress(isLast ? { actionIndex: 999, char: 999999, done: true } : { actionIndex: i, char: 999999, done: false });
+                            }}
+                            className={`h-6 min-w-6 shrink-0 rounded-md px-1 text-[10px] font-semibold transition ${active ? "bg-teal-600 text-white" : shown ? "bg-stone-200 text-stone-700 hover:bg-stone-300" : "bg-stone-100 text-stone-400 hover:bg-stone-200"}`}
+                            title={`Action ${i + 1}`}
+                            aria-label={`Action ${i + 1}`}
+                          >
+                            {i + 1}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
