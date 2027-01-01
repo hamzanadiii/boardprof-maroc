@@ -22,14 +22,38 @@ body {
   background: var(--paper);
   color: var(--ink);
   font-family: Inter, "Noto Sans Arabic", "Segoe UI", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background: #fde68a;
+  color: #1c1917;
 }
 
 button {
   cursor: pointer;
 }
 
+button:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid #0f766e;
+  outline-offset: 2px;
+}
+
 .board-surface {
   background-color: #fcfcfa;
-  background-image: radial-gradient(#e7e5e4 1px, transparent 1px);
-  background-size: 24px 24px;
+  background-image: radial-gradient(#d6d3d1 0.8px, transparent 0.8px);
+  background-size: 28px 28px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

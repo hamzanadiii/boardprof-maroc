@@ -64,7 +64,28 @@
       "type": "object",
       "required": ["action"],
       "properties": {
-        "action": { "type": "string", "enum": ["write_text", "write_latex", "draw_arrow", "draw_box", "circle", "highlight", "strike", "note", "pause"] },
+        "action": { "type": "string", "enum": ["write_text", "write_latex", "draw_arrow", "draw_box", "circle", "highlight", "strike", "note", "pause", "math_widget"] },
+        "widget": {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {
+            "kind": { "type": "string", "enum": ["sign_table", "variation_table", "function_graph"] },
+            "variable": { "type": "string" },
+            "bounds": { "type": "array", "items": { "type": "string" } },
+            "rows": { "type": "array", "items": { "type": "object" } },
+            "points": { "type": "array", "items": { "type": "object" } },
+            "markers": { "type": "array", "items": { "type": "object" } },
+            "xMin": { "type": "number" },
+            "xMax": { "type": "number" },
+            "yMin": { "type": "number" },
+            "yMax": { "type": "number" },
+            "showGrid": { "type": "boolean" },
+            "xLabel": { "type": "string" },
+            "yLabel": { "type": "string" },
+            "title": { "type": "string" }
+          },
+          "additionalProperties": true
+        },
         "text": { "type": "string" },
         "latex": { "type": "string" },
         "x": { "type": "number" },

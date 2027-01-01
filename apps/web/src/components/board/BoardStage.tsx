@@ -1,0 +1,1037 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { BoardAction } from "@/types/tutor";
+import { clamp, unionRects, type Rect } from "@/lib/board/measure";
+import { itemBounds, layoutStepActions, type RenderItem } from "@/lib/board/layout";
+import { BoardScene } from "./BoardScene";
+import {
+  SKETCH_COLORS,
+  SKETCH_WIDTHS,
+  elementBounds,
+  hitTest,
+  moveHandle,
+  normalizeRect,
+  sketchId,
+  translateElement,
+  type Point,
+  type SketchElement,
+  type SketchTool,
+} from "@/lib/board/sketch";
+import { smoothPenStroke } from "@/lib/board/stroke";
+
+export type Camera = { x: number; y: number; z: number };
+
+const DEFAULT_CAMERA: Camera = { x: -120, y: -60, z: 1 };
+
+function boundsForActions(actions: BoardAction[]): Rect | null {
+  const items = layoutStepActions({ id: "cam" }, "cam", actions);
+  return unionRects(items.map(itemBounds).filter((r): r is Rect => !!r));
+}
+
+function computeCamera(viewW: number, viewH: number, actions: BoardAction[], allActions: BoardAction[]): Camera {
+  const current = boundsForActions(actions);
+  if (!current) return DEFAULT_CAMERA;
+  const all = boundsForActions(allActions.length ? allActions : actions) ?? current;
+
+  const padLeft = 140;
+  const padRight = 360;
+  const padTop = 120;
+  const padBottom = 340;
+  const minW = 820;
+  const minH = 460;
+
+  const fullH = all.h + padTop + padBottom;
+  const useFull = fullH <= 900;
+
+  const frame = useFull
+    ? { x: all.x, y: all.y, w: all.w, h: all.h }
+    : { x: Math.min(all.x, current.x), y: current.y - 220, w: Math.max(all.w, current.w), h: current.h + 220 };
+
+  const targetW = Math.max(frame.w + padLeft + padRight, minW);
+  const targetH = Math.max(frame.h + padTop + padBottom, minH);
+  const cx = frame.x + frame.w / 2;
+  const target = { x: cx - targetW / 2 - 20, y: frame.y - padTop, w: targetW, h: targetH };
+
+  const z = clamp(Math.min(viewW / target.w, viewH / target.h), 0.55, 1.05);
+  const x = target.x - (viewW / z - target.w) / 2;
+  const y = target.y - (viewH / z - target.h) / 2;
+  return { x, y, z };
+}
+
+function rectsOverlap(a: Rect, b: Rect, pad = 8): boolean {
+  return !(a.x + a.w + pad < b.x || b.x + b.w + pad < a.x || a.y + a.h + pad < b.y || b.y + b.h + pad < a.y);
+}
+
+type DragState =
+  | { kind: "pan"; pointerId: number; startClient: Point; cam: Camera; moved: boolean }
+  | { kind: "move-tutor"; pointerId: number; ids: string[]; startWorld: Point; origins: Record<string, { dx: number; dy: number }> }
+  | { kind: "move-sketch"; pointerId: number; id: string; startWorld: Point; origin: SketchElement }
+  | { kind: "resize-sketch"; pointerId: number; id: string; handle: string; startWorld: Point; origin: SketchElement }
+  | { kind: "draw-pen"; pointerId: number; id: string }
+  | { kind: "draw-shape"; pointerId: number; id: string; tool: "line" | "arrow" | "rect" | "ellipse"; start: Point }
+  | { kind: "erase"; pointerId: number };
+
+type EditSnapshot = {
+  sketches: SketchElement[];
+  offsets: Record<string, { dx: number; dy: number }>;
+  hiddenTutorIds: Record<string, boolean>;
+};
+
+export function BoardStage({
+  items,
+  focusActions,
+  allActions,
+  followKey,
+}: {
+  items: RenderItem[];
+  focusActions: BoardAction[];
+  allActions: BoardAction[];
+  followKey?: string | number;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [size, setSize] = useState({ w: 1200, h: 800 });
+  const [camera, setCamera] = useState<Camera>(DEFAULT_CAMERA);
+  const [userPanned, setUserPanned] = useState(false);
+
+  const [tool, setTool] = useState<SketchTool>("select");
+  const [strokeColor, setStrokeColor] = useState<string>(SKETCH_COLORS[0].value);
+  const [strokeWidth, setStrokeWidth] = useState<number>(SKETCH_WIDTHS[1].value);
+  const [sketches, setSketches] = useState<SketchElement[]>([]);
+  const [offsets, setOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
+  const [hiddenTutorIds, setHiddenTutorIds] = useState<Record<string, boolean>>({});
+  const [selected, setSelected] = useState<{ kind: "tutor" | "sketch"; id: string } | null>(null);
+  const [spaceDown, setSpaceDown] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
+  const [textEditor, setTextEditor] = useState<{ id: string; x: number; y: number; value: string; fontSize: number; color: string } | null>(null);
+
+  const dragRef = useRef<DragState | null>(null);
+  const historyRef = useRef<EditSnapshot[]>([]);
+  const redoRef = useRef<EditSnapshot[]>([]);
+  const activePenPointsRef = useRef<Point[] | null>(null);
+
+  const effectiveTool: SketchTool = spaceDown ? "hand" : tool;
+
+  const snapshot = useCallback((): EditSnapshot => ({ sketches, offsets, hiddenTutorIds }), [sketches, offsets, hiddenTutorIds]);
+  const pushHistory = useCallback((snap?: EditSnapshot) => {
+    historyRef.current.push(snap ?? snapshot());
+    if (historyRef.current.length > 100) historyRef.current.shift();
+    redoRef.current = [];
+  }, [snapshot]);
+
+  const restoreSnapshot = useCallback((snap: EditSnapshot) => {
+    setSketches(snap.sketches);
+    setOffsets(snap.offsets);
+    setHiddenTutorIds(snap.hiddenTutorIds);
+  }, []);
+
+  const undo = useCallback(() => {
+    const prev = historyRef.current.pop();
+    if (!prev) return;
+    redoRef.current.push(snapshot());
+    restoreSnapshot(prev);
+    setSelected(null);
+  }, [restoreSnapshot, snapshot]);
+
+  const redo = useCallback(() => {
+    const next = redoRef.current.pop();
+    if (!next) return;
+    historyRef.current.push(snapshot());
+    restoreSnapshot(next);
+    setSelected(null);
+  }, [restoreSnapshot, snapshot]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const cr = entries[0]?.contentRect;
+      if (cr && cr.width > 0 && cr.height > 0) setSize({ w: cr.width, h: cr.height });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const focusActionsRef = useRef(focusActions);
+  const allActionsRef = useRef(allActions);
+  focusActionsRef.current = focusActions;
+  allActionsRef.current = allActions;
+
+  // Follow the tutor on explicit step/session changes (not on every animation tick).
+  useEffect(() => {
+    setUserPanned(false);
+    const fa = focusActionsRef.current;
+    const aa = allActionsRef.current;
+    if (fa.length === 0) {
+      setCamera(DEFAULT_CAMERA);
+      return;
+    }
+    setCamera(computeCamera(size.w, size.h, fa, aa.length ? aa : fa));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [followKey]);
+
+  // Reframe on resize (only when user hasn't manually navigated).
+  useEffect(() => {
+    if (userPanned) return;
+    const fa = focusActionsRef.current;
+    const aa = allActionsRef.current;
+    if (fa.length === 0) return;
+    setCamera(computeCamera(size.w, size.h, fa, aa.length ? aa : fa));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size.w, size.h, userPanned]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      const typing = tag === "input" || tag === "textarea" || (e.target as HTMLElement | null)?.isContentEditable;
+      if (e.code === "Space" && !typing) { e.preventDefault(); setSpaceDown(true); return; }
+      if (typing) return;
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))) { e.preventDefault(); redo(); return; }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (!selected) return;
+        e.preventDefault();
+        pushHistory();
+        if (selected.kind === "sketch") {
+          setSketches((prev) => prev.filter((s) => s.id !== selected.id));
+        } else {
+          setHiddenTutorIds((prev) => ({ ...prev, [selected.id]: true }));
+        }
+        setSelected(null);
+        return;
+      }
+      if (e.key === "Escape") { setSelected(null); setTextEditor(null); if (tool !== "hand") setTool("select"); return; }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === "v" || k === "1") setTool("select");
+        else if (k === "h") setTool("hand");
+        else if (k === "p" || k === "b") setTool("pen");
+        else if (k === "l") setTool("line");
+        else if (k === "a") setTool("arrow");
+        else if (k === "r") setTool("rect");
+        else if (k === "o") setTool("ellipse");
+        else if (k === "t") setTool("text");
+        else if (k === "e") setTool("eraser");
+        else if (k === "0") recenter();
+        else if (k === "+" || k === "=") zoomBy(1.1);
+        else if (k === "-" || k === "_") zoomBy(0.9);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") setSpaceDown(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => { window.removeEventListener("keydown", onKeyDown); window.removeEventListener("keyup", onKeyUp); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- recenter/zoomBy declared later; handlers read current state via closures
+  }, [selected, pushHistory, undo, redo, tool]);
+
+  const toWorld = useCallback((clientX: number, clientY: number): Point => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    const left = rect?.left ?? 0;
+    const top = rect?.top ?? 0;
+    return { x: camera.x + (clientX - left) / camera.z, y: camera.y + (clientY - top) / camera.z };
+  }, [camera]);
+
+  const visibleItems = useMemo(() => items.filter((it) => !hiddenTutorIds[it.id]), [items, hiddenTutorIds]);
+
+  const itemWorldBounds = useCallback((it: RenderItem): Rect | null => {
+    const b = itemBounds(it);
+    if (!b) return null;
+    const off = offsets[it.id] ?? { dx: 0, dy: 0 };
+    return { x: b.x + off.dx, y: b.y + off.dy, w: b.w, h: b.h };
+  }, [offsets]);
+
+  const hitTutor = useCallback((p: Point): RenderItem | null => {
+    for (let i = visibleItems.length - 1; i >= 0; i--) {
+      const it = visibleItems[i];
+      const bb = itemWorldBounds(it);
+      if (!bb) continue;
+      const pad = 6;
+      if (p.x >= bb.x - pad && p.x <= bb.x + bb.w + pad && p.y >= bb.y - pad && p.y <= bb.y + bb.h + pad) return it;
+    }
+    return null;
+  }, [visibleItems, itemWorldBounds]);
+
+  const hitSketch = useCallback((p: Point): SketchElement | null => {
+    for (let i = sketches.length - 1; i >= 0; i--) {
+      if (hitTest(sketches[i], p, 8 / camera.z + 4)) return sketches[i];
+    }
+    return null;
+  }, [sketches, camera.z]);
+
+  const tutorClusterIds = useCallback((seed: RenderItem): string[] => {
+    // Move connected/overlapping tutor items together (e.g. box + text + note).
+    const seedB = itemWorldBounds(seed);
+    if (!seedB) return [seed.id];
+    const ids = new Set<string>([seed.id]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const it of visibleItems) {
+        if (ids.has(it.id)) continue;
+        const b = itemWorldBounds(it);
+        if (!b) continue;
+        for (const id of ids) {
+          const other = visibleItems.find((x) => x.id === id);
+          const ob = other ? itemWorldBounds(other) : null;
+          if (ob && rectsOverlap(b, ob, 10)) {
+            ids.add(it.id);
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    return [...ids];
+  }, [visibleItems, itemWorldBounds]);
+
+  const eraseAt = useCallback((p: Point) => {
+    const sk = hitSketch(p);
+    if (sk) {
+      setSketches((prev) => prev.filter((s) => s.id !== sk.id));
+      setSelected((sel) => (sel?.kind === "sketch" && sel.id === sk.id ? null : sel));
+      return;
+    }
+    const it = hitTutor(p);
+    if (it) {
+      const ids = tutorClusterIds(it);
+      setHiddenTutorIds((prev) => {
+        const next = { ...prev };
+        for (const id of ids) next[id] = true;
+        return next;
+      });
+      setSelected((sel) => (sel?.kind === "tutor" && ids.includes(sel.id) ? null : sel));
+    }
+  }, [hitSketch, hitTutor, tutorClusterIds]);
+
+  const beginPan = (pointerId: number, clientX: number, clientY: number) => {
+    dragRef.current = { kind: "pan", pointerId, startClient: { x: clientX, y: clientY }, cam: camera, moved: false };
+    setIsPanning(true);
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 && e.button !== 1) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("[data-board-ui='true']")) return;
+
+    const world = toWorld(e.clientX, e.clientY);
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+
+    if (e.button === 1) {
+      beginPan(e.pointerId, e.clientX, e.clientY);
+      return;
+    }
+
+    if (effectiveTool === "hand") {
+      beginPan(e.pointerId, e.clientX, e.clientY);
+      return;
+    }
+
+    if (effectiveTool === "eraser") {
+      pushHistory();
+      dragRef.current = { kind: "erase", pointerId: e.pointerId };
+      eraseAt(world);
+      setUserPanned(true);
+      return;
+    }
+
+    if (effectiveTool === "select") {
+      if (selected?.kind === "sketch") {
+        const sel = sketches.find((s) => s.id === selected.id);
+        if (sel) {
+          const handle = hitHandle(sel, world, 8 / camera.z);
+          if (handle) {
+            pushHistory();
+            dragRef.current = { kind: "resize-sketch", pointerId: e.pointerId, id: sel.id, handle, startWorld: world, origin: cloneSketch(sel) };
+            return;
+          }
+        }
+      }
+
+      const sk = hitSketch(world);
+      if (sk) {
+        setSelected({ kind: "sketch", id: sk.id });
+        pushHistory();
+        dragRef.current = { kind: "move-sketch", pointerId: e.pointerId, id: sk.id, startWorld: world, origin: cloneSketch(sk) };
+        setUserPanned(true);
+        return;
+      }
+      const it = hitTutor(world);
+      if (it) {
+        setSelected({ kind: "tutor", id: it.id });
+        pushHistory();
+        const ids = tutorClusterIds(it);
+        const origins: Record<string, { dx: number; dy: number }> = {};
+        for (const id of ids) origins[id] = offsets[id] ?? { dx: 0, dy: 0 };
+        dragRef.current = { kind: "move-tutor", pointerId: e.pointerId, ids, startWorld: world, origins };
+        setUserPanned(true);
+        return;
+      }
+
+      // Empty area in Select mode: deselect and allow drag-to-pan.
+      // (No marquee yet; explicit pan keeps navigation predictable.)
+      setSelected(null);
+      beginPan(e.pointerId, e.clientX, e.clientY);
+      return;
+    }
+
+    if (effectiveTool === "pen") {
+      pushHistory();
+      const id = sketchId();
+      const el: SketchElement = { id, kind: "pen", points: [world], color: strokeColor, width: strokeWidth };
+      setSketches((prev) => [...prev, el]);
+      activePenPointsRef.current = [world];
+      setSelected(null);
+      dragRef.current = { kind: "draw-pen", pointerId: e.pointerId, id };
+      setUserPanned(true);
+      return;
+    }
+
+    if (effectiveTool === "line" || effectiveTool === "arrow") {
+      pushHistory();
+      const id = sketchId();
+      const el: SketchElement = { id, kind: effectiveTool, x1: world.x, y1: world.y, x2: world.x, y2: world.y, color: strokeColor, width: strokeWidth };
+      setSketches((prev) => [...prev, el]);
+      setSelected({ kind: "sketch", id });
+      dragRef.current = { kind: "draw-shape", pointerId: e.pointerId, id, tool: effectiveTool, start: world };
+      setUserPanned(true);
+      return;
+    }
+
+    if (effectiveTool === "rect" || effectiveTool === "ellipse") {
+      pushHistory();
+      const id = sketchId();
+      const el: SketchElement = { id, kind: effectiveTool, x: world.x, y: world.y, w: 0, h: 0, color: strokeColor, width: strokeWidth, fill: "none" };
+      setSketches((prev) => [...prev, el]);
+      setSelected({ kind: "sketch", id });
+      dragRef.current = { kind: "draw-shape", pointerId: e.pointerId, id, tool: effectiveTool, start: world };
+      setUserPanned(true);
+      return;
+    }
+
+    if (effectiveTool === "text") {
+      const id = sketchId();
+      const fontSize = 28;
+      pushHistory();
+      const el: SketchElement = { id, kind: "text", x: world.x, y: world.y, text: "", color: strokeColor, width: strokeWidth, fontSize };
+      setSketches((prev) => [...prev, el]);
+      setSelected({ kind: "sketch", id });
+      setTextEditor({ id, x: world.x, y: world.y, value: "", fontSize, color: strokeColor });
+      setTool("select");
+      return;
+    }
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const world = toWorld(e.clientX, e.clientY);
+
+    if (drag.kind === "pan") {
+      const dx = e.clientX - drag.startClient.x;
+      const dy = e.clientY - drag.startClient.y;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+        drag.moved = true;
+        setUserPanned(true);
+      }
+      setCamera({ ...drag.cam, x: drag.cam.x - dx / drag.cam.z, y: drag.cam.y - dy / drag.cam.z });
+      return;
+    }
+
+    if (drag.kind === "move-tutor") {
+      const dx = world.x - drag.startWorld.x;
+      const dy = world.y - drag.startWorld.y;
+      setOffsets((prev) => {
+        const next = { ...prev };
+        for (const id of drag.ids) {
+          const o = drag.origins[id] ?? { dx: 0, dy: 0 };
+          next[id] = { dx: o.dx + dx, dy: o.dy + dy };
+        }
+        return next;
+      });
+      return;
+    }
+
+    if (drag.kind === "move-sketch") {
+      const dx = world.x - drag.startWorld.x;
+      const dy = world.y - drag.startWorld.y;
+      setSketches((prev) => prev.map((s) => (s.id === drag.id ? translateElement(drag.origin, dx, dy) : s)));
+      return;
+    }
+
+    if (drag.kind === "resize-sketch") {
+      const dx = world.x - drag.startWorld.x;
+      const dy = world.y - drag.startWorld.y;
+      setSketches((prev) => prev.map((s) => (s.id === drag.id ? moveHandle(drag.origin, drag.handle, dx, dy) : s)));
+      return;
+    }
+
+    if (drag.kind === "draw-pen") {
+      const prevPts = activePenPointsRef.current ?? [];
+      const last = prevPts[prevPts.length - 1];
+      if (last && Math.hypot(last.x - world.x, last.y - world.y) < 0.8) return;
+      const nextPts = [...prevPts, world];
+      activePenPointsRef.current = nextPts;
+      setSketches((prev) => prev.map((s) => (s.id === drag.id && s.kind === "pen" ? { ...s, points: nextPts } : s)));
+      return;
+    }
+
+    if (drag.kind === "draw-shape") {
+      setSketches((prev) => prev.map((s) => {
+        if (s.id !== drag.id) return s;
+        if ((drag.tool === "line" || drag.tool === "arrow") && (s.kind === "line" || s.kind === "arrow")) {
+          let x2 = world.x;
+          let y2 = world.y;
+          if (e.shiftKey) {
+            const snapped = snapAngle(drag.start.x, drag.start.y, world.x, world.y);
+            x2 = snapped.x; y2 = snapped.y;
+          }
+          return { ...s, x2, y2 };
+        }
+        if ((drag.tool === "rect" || drag.tool === "ellipse") && (s.kind === "rect" || s.kind === "ellipse")) {
+          let dx = world.x - drag.start.x;
+          let dy = world.y - drag.start.y;
+          if (e.shiftKey) {
+            const m = Math.max(Math.abs(dx), Math.abs(dy));
+            dx = Math.sign(dx || 1) * m;
+            dy = Math.sign(dy || 1) * m;
+          }
+          const nr = normalizeRect(drag.start.x, drag.start.y, dx, dy);
+          return { ...s, ...nr };
+        }
+        return s;
+      }));
+      return;
+    }
+
+    if (drag.kind === "erase") {
+      eraseAt(world);
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    const drag = dragRef.current;
+    if (drag && drag.pointerId === e.pointerId) {
+      if (drag.kind === "pan") setIsPanning(false);
+      if (drag.kind === "draw-shape") {
+        setSketches((prev) => prev.filter((s) => {
+          if (s.id !== drag.id) return true;
+          const b = elementBounds(s);
+          return b.w > 3 || b.h > 3;
+        }));
+      }
+      if (drag.kind === "draw-pen") {
+        const pts = activePenPointsRef.current ?? [];
+        activePenPointsRef.current = null;
+        setSketches((prev) => {
+          const target = prev.find((s) => s.id === drag.id && s.kind === "pen") as Extract<SketchElement, { kind: "pen" }> | undefined;
+          if (!target) return prev.filter((s) => !(s.id === drag.id && s.kind === "pen"));
+          const sourcePoints = pts.length > 0 ? pts : target.points;
+          if (sourcePoints.length <= 1) return prev.filter((s) => s.id !== drag.id);
+
+          const cleaned = smoothPenStroke(sourcePoints, target.color, target.width, target.id);
+          return prev.map((s) => (s.id === drag.id ? cleaned : s));
+        });
+      }
+      dragRef.current = null;
+    }
+  };
+
+  const zoomBy = useCallback((factor: number, center?: { x: number; y: number }) => {
+    setUserPanned(true);
+    setCamera((cam) => {
+      const z = clamp(cam.z * factor, 0.2, 3);
+      const cx = center?.x ?? size.w / 2;
+      const cy = center?.y ?? size.h / 2;
+      const wx = cam.x + cx / cam.z;
+      const wy = cam.y + cy / cam.z;
+      return { z, x: wx - cx / z, y: wy - cy / z };
+    });
+  }, [size.w, size.h]);
+
+  const recenter = useCallback(() => {
+    setUserPanned(false);
+    const fa = focusActionsRef.current;
+    const aa = allActionsRef.current;
+    if (fa.length === 0) {
+      setCamera(DEFAULT_CAMERA);
+      return;
+    }
+    setCamera(computeCamera(size.w, size.h, fa, aa.length ? aa : fa));
+  }, [size.w, size.h]);
+
+  // Native non-passive wheel so preventDefault works consistently (React wheel can be passive).
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheelNative = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const point = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+
+      // Ctrl/Cmd + wheel => zoom (trackpad pinch in most browsers)
+      if (e.ctrlKey || e.metaKey) {
+        const factor = Math.pow(0.98, e.deltaY);
+        setUserPanned(true);
+        setCamera((cam) => {
+          const z = clamp(cam.z * factor, 0.2, 3);
+          const wx = cam.x + point.x / cam.z;
+          const wy = cam.y + point.y / cam.z;
+          return { z, x: wx - point.x / z, y: wy - point.y / z };
+        });
+        return;
+      }
+
+      const absX = Math.abs(e.deltaX);
+      const absY = Math.abs(e.deltaY);
+      const looksLikeMouseWheel =
+        e.deltaMode === 1 ||
+        (e.deltaMode === 0 && absX === 0 && absY >= 40 && absY % 1 === 0);
+
+      // Mouse wheel zooms (common desktop expectation). Trackpad two-finger scroll pans.
+      if (looksLikeMouseWheel && !e.shiftKey) {
+        const factor = Math.pow(0.985, e.deltaY);
+        setUserPanned(true);
+        setCamera((cam) => {
+          const z = clamp(cam.z * factor, 0.2, 3);
+          const wx = cam.x + point.x / cam.z;
+          const wy = cam.y + point.y / cam.z;
+          return { z, x: wx - point.x / z, y: wy - point.y / z };
+        });
+        return;
+      }
+
+      // Trackpad / shift-wheel pan
+      setUserPanned(true);
+      setCamera((cam) => ({
+        ...cam,
+        x: cam.x + (e.shiftKey && absX === 0 ? e.deltaY : e.deltaX) / cam.z,
+        y: cam.y + (e.shiftKey && absX === 0 ? 0 : e.deltaY) / cam.z,
+      }));
+    };
+    el.addEventListener("wheel", onWheelNative, { passive: false });
+    return () => el.removeEventListener("wheel", onWheelNative as EventListener);
+  }, []);
+
+
+
+  const clearEdits = () => {
+    pushHistory();
+    setSketches([]);
+    setOffsets({});
+    setHiddenTutorIds({});
+    setSelected(null);
+    setTextEditor(null);
+    activePenPointsRef.current = null;
+  };
+
+  const viewBox = `${camera.x} ${camera.y} ${size.w / camera.z} ${size.h / camera.z}`;
+
+  const selectedSketch = selected?.kind === "sketch" ? sketches.find((s) => s.id === selected.id) ?? null : null;
+  const selectedTutor = selected?.kind === "tutor" ? visibleItems.find((s) => s.id === selected.id) ?? null : null;
+  const selectedTutorBounds = selectedTutor ? itemWorldBounds(selectedTutor) : null;
+
+  const cursor = (() => {
+    if (isPanning) return "grabbing";
+    switch (effectiveTool) {
+      case "hand": return "grab";
+      case "select": return "default";
+      case "eraser": return "cell";
+      case "text": return "text";
+      default: return "crosshair";
+    }
+  })();
+
+  return (
+    <div
+      ref={containerRef}
+      className="absolute inset-0 overflow-hidden bg-[#f7f6f3]"
+      style={{ cursor, touchAction: "none" }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerLeave={onPointerUp}
+      onPointerCancel={() => {
+        if (dragRef.current?.kind === "pan") setIsPanning(false);
+        dragRef.current = null;
+        activePenPointsRef.current = null;
+      }}
+      onDoubleClick={(e) => {
+        const target = e.target as HTMLElement;
+        if (target.closest("[data-board-ui='true']")) return;
+        const world = toWorld(e.clientX, e.clientY);
+        const sk = hitSketch(world);
+        if (sk && sk.kind === "text") {
+          setSelected({ kind: "sketch", id: sk.id });
+          setTextEditor({ id: sk.id, x: sk.x, y: sk.y, value: sk.text, fontSize: sk.fontSize, color: sk.color });
+        }
+      }}
+    >
+      <svg width="100%" height="100%" viewBox={viewBox} xmlns="http://www.w3.org/2000/svg" style={{ display: "block" }}>
+        <defs>
+          <pattern id="bp-grid" x="0" y="0" width="40" height="40" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="1" fill="#d6d3d1" opacity="0.55" />
+          </pattern>
+          <marker id="sk-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+            <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="context-stroke" />
+          </marker>
+        </defs>
+
+        <rect x={camera.x - 2000} y={camera.y - 2000} width={size.w / camera.z + 4000} height={size.h / camera.z + 4000} fill="url(#bp-grid)" />
+
+        {/* tutor content (with per-item offsets) */}
+        <g>
+          {visibleItems.map((item) => {
+            const off = offsets[item.id];
+            if (!off || (off.dx === 0 && off.dy === 0)) return <BoardScene key={item.id} items={[item]} />;
+            return (
+              <g key={item.id} transform={`translate(${off.dx}, ${off.dy})`}>
+                <BoardScene items={[item]} />
+              </g>
+            );
+          })}
+        </g>
+
+        {/* user sketches */}
+        <g>
+          {sketches.map((el) => (textEditor && textEditor.id === el.id ? null : <SketchShape key={el.id} el={el} />))}
+        </g>
+
+        {/* selection */}
+        {selectedSketch && selectedSketch.kind !== "pen" && (
+          <SelectionBox
+            bounds={elementBounds(selectedSketch)}
+            dashed={selectedSketch.kind === "text"}
+            showHandles={selectedSketch.kind !== "text"}
+          />
+        )}
+        {selectedTutorBounds && <SelectionBox bounds={selectedTutorBounds} dashed showHandles={false} />}
+      </svg>
+
+      {/* text editor overlay */}
+      {textEditor && (
+        <textarea
+          data-board-ui="true"
+          autoFocus
+          value={textEditor.value}
+          onChange={(e) => {
+            const v = e.target.value;
+            setTextEditor((t) => (t ? { ...t, value: v } : t));
+            setSketches((prev) => prev.map((s) => (s.id === textEditor.id && s.kind === "text" ? { ...s, text: v } : s)));
+          }}
+          onBlur={() => {
+            // Remove empty text elements to avoid ghost boxes.
+            setTextEditor((curr) => {
+              if (curr) {
+                const v = curr.value.trim();
+                if (!v) {
+                  setSketches((prev) => prev.filter((sk) => sk.id !== curr.id));
+                  setSelected((sel) => (sel?.kind === "sketch" && sel.id === curr.id ? null : sel));
+                }
+              }
+              return null;
+            });
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              setTextEditor((curr) => {
+                if (curr && !curr.value.trim()) {
+                  setSketches((prev) => prev.filter((sk) => sk.id !== curr.id));
+                  setSelected((sel) => (sel?.kind === "sketch" && sel.id === curr.id ? null : sel));
+                }
+                return null;
+              });
+            }
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              (e.target as HTMLTextAreaElement).blur();
+            }
+            e.stopPropagation();
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          placeholder="Écris ici..."
+          style={{
+            position: "absolute",
+            left: (textEditor.x - camera.x) * camera.z,
+            top: (textEditor.y - camera.y) * camera.z,
+            minWidth: 180,
+            minHeight: 40,
+            fontSize: textEditor.fontSize * camera.z,
+            lineHeight: 1.3,
+            color: textEditor.color,
+            background: "rgba(255,255,255,0.96)",
+            border: "2px solid #0f766e",
+            borderRadius: 8,
+            padding: "6px 8px",
+            outline: "none",
+            resize: "both",
+            zIndex: 40,
+            boxShadow: "0 8px 24px rgba(0,0,0,0.10)",
+          }}
+        />
+      )}
+
+      {/* left toolbar */}
+      <div className="pointer-events-none absolute left-3 top-1/2 z-30 -translate-y-1/2 hidden md:block" data-board-ui="true">
+        <div className="pointer-events-auto flex flex-col gap-1 rounded-2xl border border-stone-200/80 bg-white/95 p-1.5 shadow-[0_8px_28px_rgba(28,25,23,0.10)] backdrop-blur-md">
+          <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="Sélection (V) — déplacer les objets" icon={<IconSelect />} />
+          <ToolBtn active={effectiveTool === "hand"} onClick={() => setTool("hand")} label="Main (H / Espace) — naviguer" icon={<IconHand />} />
+          <div className="my-0.5 h-px bg-stone-200" />
+          <ToolBtn active={effectiveTool === "pen"} onClick={() => setTool("pen")} label="Crayon (P)" icon={<IconPen />} />
+          <ToolBtn active={effectiveTool === "line"} onClick={() => setTool("line")} label="Ligne (L)" icon={<IconLine />} />
+          <ToolBtn active={effectiveTool === "arrow"} onClick={() => setTool("arrow")} label="Flèche (A)" icon={<IconArrow />} />
+          <ToolBtn active={effectiveTool === "rect"} onClick={() => setTool("rect")} label="Rectangle (R)" icon={<IconRect />} />
+          <ToolBtn active={effectiveTool === "ellipse"} onClick={() => setTool("ellipse")} label="Cercle (O)" icon={<IconEllipse />} />
+          <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T) — cliquer pour écrire" icon={<IconText />} />
+          <div className="my-0.5 h-px bg-stone-200" />
+          <ToolBtn active={effectiveTool === "eraser"} onClick={() => setTool("eraser")} label="Gomme (E)" icon={<IconEraser />} />
+        </div>
+      </div>
+
+
+      <div className="pointer-events-none absolute left-1/2 top-3 z-30 w-[min(720px,calc(100%-1.5rem))] -translate-x-1/2" data-board-ui="true">
+        <div className="pointer-events-auto mx-auto flex w-max max-w-full items-center gap-2 overflow-x-auto rounded-2xl border border-stone-200/80 bg-white/95 px-2.5 py-1.5 shadow-[0_6px_24px_rgba(28,25,23,0.08)] backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex items-center gap-1">
+            {SKETCH_COLORS.map((c) => (
+              <button
+                key={c.id}
+                onClick={() => setStrokeColor(c.value)}
+                className={`h-6 w-6 rounded-full border-2 transition ${strokeColor === c.value ? "border-stone-800 scale-110" : "border-transparent hover:scale-105"}`}
+                style={{ background: c.value }}
+                title={c.label}
+                aria-label={c.label}
+              />
+            ))}
+          </div>
+          <div className="h-5 w-px bg-stone-200" />
+          <div className="flex items-center gap-1">
+            {SKETCH_WIDTHS.map((w) => (
+              <button
+                key={w.id}
+                onClick={() => setStrokeWidth(w.value)}
+                className={`flex h-7 w-7 items-center justify-center rounded-lg transition ${strokeWidth === w.value ? "bg-stone-900 text-white" : "text-stone-500 hover:bg-stone-100"}`}
+                title={`Trait ${w.label}`}
+                aria-label={`Trait ${w.label}`}
+              >
+                <span className="block rounded-full bg-current" style={{ width: 14, height: Math.max(2, w.value) }} />
+              </button>
+            ))}
+          </div>
+          <div className="mx-1 h-5 w-px bg-stone-200" />
+          <button onClick={undo} className="rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800" title="Annuler (Ctrl+Z)">Annuler</button>
+          <button onClick={redo} className="rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800" title="Rétablir (Ctrl+Y)">Rétablir</button>
+          <button
+            onClick={clearEdits}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 transition hover:bg-red-50 hover:text-red-600"
+            title="Effacer dessins/modifications"
+            aria-label="Effacer dessins/modifications"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            <span className="hidden sm:inline">Effacer</span>
+          </button>
+        </div>
+      </div>
+
+
+      {/* mobile toolbar */}
+      <div className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3 md:hidden ${items.length > 0 ? "bottom-[210px]" : "bottom-4"}`} data-board-ui="true">
+        <div className="pointer-events-auto flex items-center gap-1 overflow-x-auto rounded-2xl border border-stone-200/80 bg-white/95 p-1.5 shadow-[0_8px_28px_rgba(28,25,23,0.10)] backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="Sélection (V)" icon={<IconSelect />} />
+          <ToolBtn active={effectiveTool === "hand"} onClick={() => setTool("hand")} label="Main (H)" icon={<IconHand />} />
+          <div className="mx-0.5 h-6 w-px shrink-0 bg-stone-200" />
+          <ToolBtn active={effectiveTool === "pen"} onClick={() => setTool("pen")} label="Crayon (P)" icon={<IconPen />} />
+          <ToolBtn active={effectiveTool === "line"} onClick={() => setTool("line")} label="Ligne (L)" icon={<IconLine />} />
+          <ToolBtn active={effectiveTool === "arrow"} onClick={() => setTool("arrow")} label="Flèche (A)" icon={<IconArrow />} />
+          <ToolBtn active={effectiveTool === "rect"} onClick={() => setTool("rect")} label="Rectangle (R)" icon={<IconRect />} />
+          <ToolBtn active={effectiveTool === "ellipse"} onClick={() => setTool("ellipse")} label="Cercle (O)" icon={<IconEllipse />} />
+          <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T)" icon={<IconText />} />
+          <ToolBtn active={effectiveTool === "eraser"} onClick={() => setTool("eraser")} label="Gomme (E)" icon={<IconEraser />} />
+        </div>
+      </div>
+      {/* zoom controls */}
+      <div className={`pointer-events-none absolute right-4 z-20 hidden md:block ${items.length > 0 ? "bottom-[136px] lg:bottom-6" : "bottom-6"}`} data-board-ui="true">
+        <div className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-stone-200/80 bg-white/95 p-1 shadow-[0_6px_24px_rgba(28,25,23,0.08)] backdrop-blur-md">
+          <button onClick={() => zoomBy(0.9)} className="flex h-9 w-9 items-center justify-center rounded-xl text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" aria-label="Zoom out" title="Zoom -">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+          </button>
+          <button onClick={recenter} className="flex h-9 min-w-[52px] items-center justify-center rounded-xl px-2 text-[11px] font-semibold text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" aria-label="Recentrer" title="Recentrer">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.7"/></svg>
+          </button>
+          <button onClick={() => zoomBy(1.1)} className="flex h-9 w-9 items-center justify-center rounded-xl text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" aria-label="Zoom in" title="Zoom +">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+          </button>
+        </div>
+        <div className="pointer-events-auto mt-2 rounded-xl bg-white/80 px-2.5 py-1 text-center text-[10px] font-medium text-stone-400 shadow-sm backdrop-blur">
+          {Math.round(camera.z * 100)}%
+        </div>
+      </div>
+
+      {/* hint */}
+      {items.length === 0 && (
+        <div className="pointer-events-none absolute bottom-6 left-1/2 z-20 hidden -translate-x-1/2 lg:block">
+          <div className="rounded-full bg-white/80 px-3.5 py-1.5 text-[11px] text-stone-400 shadow-sm ring-1 ring-stone-200/60 backdrop-blur">
+            Sélection = déplacer · Main/Espace = naviguer · Molette = déplacer · Ctrl+molette = zoom · T = texte
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function cloneSketch(el: SketchElement): SketchElement {
+  if (el.kind === "pen") return { ...el, points: el.points.map((p) => ({ ...p })) };
+  return { ...el };
+}
+
+function snapAngle(x1: number, y1: number, x2: number, y2: number): { x: number; y: number } {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const angle = Math.atan2(dy, dx);
+  const snap = Math.round(angle / (Math.PI / 4)) * (Math.PI / 4);
+  const len = Math.hypot(dx, dy);
+  return { x: x1 + Math.cos(snap) * len, y: y1 + Math.sin(snap) * len };
+}
+
+function SketchShape({ el }: { el: SketchElement }) {
+  if (el.kind === "pen") {
+    if (el.points.length === 0) return null;
+    if (el.points.length === 1) {
+      const p = el.points[0];
+      return <circle cx={p.x} cy={p.y} r={Math.max(1.5, el.width / 2)} fill={el.color} />;
+    }
+    const d = el.points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(" ");
+    return <path d={d} fill="none" stroke={el.color} strokeWidth={el.width} strokeLinecap="round" strokeLinejoin="round" />;
+  }
+  if (el.kind === "line") {
+    return <line x1={el.x1} y1={el.y1} x2={el.x2} y2={el.y2} stroke={el.color} strokeWidth={el.width} strokeLinecap="round" />;
+  }
+  if (el.kind === "arrow") {
+    return <line x1={el.x1} y1={el.y1} x2={el.x2} y2={el.y2} stroke={el.color} strokeWidth={el.width} strokeLinecap="round" markerEnd="url(#sk-arrow)" />;
+  }
+  if (el.kind === "rect") {
+    return <rect x={el.x} y={el.y} width={el.w} height={el.h} rx={4} ry={4} fill={el.fill === "soft" ? `${el.color}14` : "none"} stroke={el.color} strokeWidth={el.width} />;
+  }
+  if (el.kind === "ellipse") {
+    return <ellipse cx={el.x + el.w / 2} cy={el.y + el.h / 2} rx={Math.max(0, el.w / 2)} ry={Math.max(0, el.h / 2)} fill={el.fill === "soft" ? `${el.color}14` : "none"} stroke={el.color} strokeWidth={el.width} />;
+  }
+  if (el.kind === "text") {
+    const lines = el.text.split("\n");
+    return (
+      <text x={el.x} y={el.y} fill={el.color} fontSize={el.fontSize} fontFamily="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" dominantBaseline="hanging" style={{ userSelect: "none" }}>
+        {lines.map((line, i) => (
+          <tspan key={i} x={el.x} dy={i === 0 ? 0 : el.fontSize * 1.3}>
+            {line || " "}
+          </tspan>
+        ))}
+      </text>
+    );
+  }
+  return null;
+}
+
+function SelectionBox({ bounds, dashed = false, showHandles = true }: { bounds: { x: number; y: number; w: number; h: number }; dashed?: boolean; showHandles?: boolean }) {
+  const pad = 6;
+  const x = bounds.x - pad;
+  const y = bounds.y - pad;
+  const w = bounds.w + pad * 2;
+  const h = bounds.h + pad * 2;
+  const hs = 8;
+  const handles = [
+    { k: "nw", cx: x, cy: y },
+    { k: "n", cx: x + w / 2, cy: y },
+    { k: "ne", cx: x + w, cy: y },
+    { k: "e", cx: x + w, cy: y + h / 2 },
+    { k: "se", cx: x + w, cy: y + h },
+    { k: "s", cx: x + w / 2, cy: y + h },
+    { k: "sw", cx: x, cy: y + h },
+    { k: "w", cx: x, cy: y + h / 2 },
+  ];
+  return (
+    <g pointerEvents="none">
+      <rect x={x} y={y} width={w} height={h} fill="none" stroke="#0f766e" strokeWidth={1.5} strokeDasharray={dashed ? "6 4" : undefined} rx={2} />
+      {showHandles && handles.map((hnd) => (
+        <rect key={hnd.k} x={hnd.cx - hs / 2} y={hnd.cy - hs / 2} width={hs} height={hs} rx={2} fill="#ffffff" stroke="#0f766e" strokeWidth={1.5} />
+      ))}
+    </g>
+  );
+}
+
+function hitHandle(el: SketchElement, p: { x: number; y: number }, radius: number): string | null {
+  if (el.kind === "line" || el.kind === "arrow") {
+    const d1 = Math.hypot(p.x - el.x1, p.y - el.y1);
+    const d2 = Math.hypot(p.x - el.x2, p.y - el.y2);
+    if (d1 <= radius + 4) return "start";
+    if (d2 <= radius + 4) return "end";
+    return null;
+  }
+  if (el.kind === "text" || el.kind === "pen") return null;
+  const b = elementBounds(el);
+  const pad = 6;
+  const x = b.x - pad;
+  const y = b.y - pad;
+  const w = b.w + pad * 2;
+  const h = b.h + pad * 2;
+  const handles: Array<[string, number, number]> = [
+    ["nw", x, y], ["n", x + w / 2, y], ["ne", x + w, y],
+    ["e", x + w, y + h / 2], ["se", x + w, y + h], ["s", x + w / 2, y + h],
+    ["sw", x, y + h], ["w", x, y + h / 2],
+  ];
+  for (const [name, hx, hy] of handles) {
+    if (Math.abs(p.x - hx) <= radius && Math.abs(p.y - hy) <= radius) return name;
+  }
+  return null;
+}
+
+function ToolBtn({ active, onClick, label, icon }: { active: boolean; onClick: () => void; label: string; icon: React.ReactNode }) {
+  return (
+    <button
+      data-board-ui="true"
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      className={`flex h-9 w-9 items-center justify-center rounded-xl transition ${active ? "bg-stone-900 text-white shadow-sm" : "text-stone-500 hover:bg-stone-100 hover:text-stone-800"}`}
+    >
+      {icon}
+    </button>
+  );
+}
+
+function IconSelect() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M5 4l10 7-5 1-2 6-3-14Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/></svg>); }
+function IconHand() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M8 12V6.5a1.5 1.5 0 1 1 3 0V11m0 0V5.5a1.5 1.5 0 1 1 3 0V11m0 0V7.5a1.5 1.5 0 1 1 3 0V14a5 5 0 0 1-5 5h-1a5 5 0 0 1-4.6-3L4 11.5A1.6 1.6 0 0 1 7 10l1 2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>); }
+function IconPen() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M4 20l3.5-1 9.8-9.8a1 1 0 0 0 0-1.4L15.2 5.7a1 1 0 0 0-1.4 0L4 15.5 3 19zM12.5 7 17 11.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>); }
+function IconLine() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M5 19 19 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>); }
+function IconArrow() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M5 19 19 5M10 5h9v9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>); }
+function IconRect() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><rect x="4" y="6" width="16" height="12" rx="2" stroke="currentColor" strokeWidth="1.7"/></svg>); }
+function IconEllipse() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><ellipse cx="12" cy="12" rx="8" ry="5.5" stroke="currentColor" strokeWidth="1.7"/></svg>); }
+function IconText() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M6 7V5h12v2M12 5v14M9 19h6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>); }
+function IconEraser() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M7 16l8.5-8.5a1.4 1.4 0 0 1 2 0l.9.9a1.4 1.4 0 0 1 0 2L11 18H6l1-2Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/><path d="M5 18h14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>); }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

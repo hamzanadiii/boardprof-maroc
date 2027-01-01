@@ -3,8 +3,8 @@
 export const copy = {
   latin: {
     appName: "BoardProf Maroc",
-    correct: "S7e7 lia",
-    explain: "Chrahli",
+    correct: "S7e7 jawbi",
+    explain: "Fhemni",
     hint: "3tini hint",
     similar: "3tini tamrin kif bhalou",
     why: "3lach",
@@ -15,15 +15,15 @@ export const copy = {
   },
   arabic: {
     appName: "BoardProf Maroc",
-    correct: "صحح ليا",
-    explain: "شرح ليا",
-    hint: "عطيني hint",
+    correct: "صحّح جوابي",
+    explain: "فهمني",
+    hint: "عطيني تلميح",
     similar: "عطيني تمرين كيف بحالو",
     why: "علاش",
     whereMistake: "فين الغلط",
-    whatRight: "شنو صحيح",
-    howFix: "كيفاش نصححو",
-    unclearPhoto: "ماقريتش مزيان، عافاك عاود صور.",
+    whatRight: "شنو الصحيح",
+    howFix: "كيفاش نصحّحو",
+    unclearPhoto: "ماقريتش مزيان، عافاك عاود صوّر.",
   },
 } as const;
 
