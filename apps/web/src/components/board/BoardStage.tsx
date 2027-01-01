@@ -61,10 +61,28 @@ function rectsOverlap(a: Rect, b: Rect, pad = 8): boolean {
   return !(a.x + a.w + pad < b.x || b.x + b.w + pad < a.x || a.y + a.h + pad < b.y || b.y + b.h + pad < a.y);
 }
 
+type Selection = { sketchIds: string[]; tutorIds: string[] };
+const EMPTY_SELECTION: Selection = { sketchIds: [], tutorIds: [] };
+function hasSelection(sel: Selection) { return sel.sketchIds.length > 0 || sel.tutorIds.length > 0; }
+function sameSelection(a: Selection, b: Selection) {
+  if (a.sketchIds.length !== b.sketchIds.length || a.tutorIds.length !== b.tutorIds.length) return false;
+  const as = new Set(a.sketchIds); const bs = new Set(b.sketchIds);
+  for (const id of as) if (!bs.has(id)) return false;
+  const at = new Set(a.tutorIds); const bt = new Set(b.tutorIds);
+  for (const id of at) if (!bt.has(id)) return false;
+  return true;
+}
+function selectionBounds(sel: Selection, sketches: SketchElement[], items: RenderItem[], itemWorldBounds: (it: RenderItem) => Rect | null): Rect | null {
+  const rects: Rect[] = [];
+  for (const s of sketches) if (sel.sketchIds.includes(s.id)) rects.push(elementBounds(s));
+  for (const it of items) if (sel.tutorIds.includes(it.id)) { const b = itemWorldBounds(it); if (b) rects.push(b); }
+  return unionRects(rects);
+}
+
 type DragState =
   | { kind: "pan"; pointerId: number; startClient: Point; cam: Camera; moved: boolean }
-  | { kind: "move-tutor"; pointerId: number; ids: string[]; startWorld: Point; origins: Record<string, { dx: number; dy: number }> }
-  | { kind: "move-sketch"; pointerId: number; id: string; startWorld: Point; origin: SketchElement }
+  | { kind: "marquee"; pointerId: number; startWorld: Point; currentWorld: Point; additive: boolean; base: Selection }
+  | { kind: "move-selection"; pointerId: number; startWorld: Point; tutorIds: string[]; tutorOrigins: Record<string, { dx: number; dy: number }>; sketchIds: string[]; sketchOrigins: Record<string, SketchElement> }
   | { kind: "resize-sketch"; pointerId: number; id: string; handle: string; startWorld: Point; origin: SketchElement }
   | { kind: "draw-pen"; pointerId: number; id: string }
   | { kind: "draw-shape"; pointerId: number; id: string; tool: "line" | "arrow" | "rect" | "ellipse"; start: Point }
@@ -98,7 +116,8 @@ export function BoardStage({
   const [sketches, setSketches] = useState<SketchElement[]>([]);
   const [offsets, setOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
   const [hiddenTutorIds, setHiddenTutorIds] = useState<Record<string, boolean>>({});
-  const [selected, setSelected] = useState<{ kind: "tutor" | "sketch"; id: string } | null>(null);
+  const [selection, setSelection] = useState<Selection>(EMPTY_SELECTION);
+  const [marqueeRect, setMarqueeRect] = useState<Rect | null>(null);
   const [spaceDown, setSpaceDown] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
   const [textEditor, setTextEditor] = useState<{ id: string; x: number; y: number; value: string; fontSize: number; color: string } | null>(null);
@@ -128,7 +147,8 @@ export function BoardStage({
     if (!prev) return;
     redoRef.current.push(snapshot());
     restoreSnapshot(prev);
-    setSelected(null);
+    setSelection(EMPTY_SELECTION);
+    setMarqueeRect(null);
   }, [restoreSnapshot, snapshot]);
 
   const redo = useCallback(() => {
@@ -136,7 +156,8 @@ export function BoardStage({
     if (!next) return;
     historyRef.current.push(snapshot());
     restoreSnapshot(next);
-    setSelected(null);
+    setSelection(EMPTY_SELECTION);
+    setMarqueeRect(null);
   }, [restoreSnapshot, snapshot]);
 
   useEffect(() => {
@@ -188,19 +209,42 @@ export function BoardStage({
 
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
       if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))) { e.preventDefault(); redo(); return; }
-      if (e.key === "Delete" || e.key === "Backspace") {
-        if (!selected) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
+        if (selection.sketchIds.length === 0) return; // tutor items are lesson content; duplicate sketches only
         e.preventDefault();
         pushHistory();
-        if (selected.kind === "sketch") {
-          setSketches((prev) => prev.filter((s) => s.id !== selected.id));
-        } else {
-          setHiddenTutorIds((prev) => ({ ...prev, [selected.id]: true }));
+        const offsetDelta = 18;
+        const copies: SketchElement[] = [];
+        for (const id of selection.sketchIds) {
+          const src = sketches.find((s) => s.id === id);
+          if (!src) continue;
+          copies.push(translateElement(cloneSketch({ ...src, id: sketchId() }), offsetDelta, offsetDelta));
         }
-        setSelected(null);
+        if (copies.length > 0) {
+          setSketches((prev) => [...prev, ...copies]);
+          setSelection({ sketchIds: copies.map((c) => c.id), tutorIds: [] });
+        }
         return;
       }
-      if (e.key === "Escape") { setSelected(null); setTextEditor(null); if (tool !== "hand") setTool("select"); return; }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (!hasSelection(selection)) return;
+        e.preventDefault();
+        pushHistory();
+        if (selection.sketchIds.length > 0) {
+          const del = new Set(selection.sketchIds);
+          setSketches((prev) => prev.filter((s) => !del.has(s.id)));
+        }
+        if (selection.tutorIds.length > 0) {
+          setHiddenTutorIds((prev) => {
+            const next = { ...prev };
+            for (const id of selection.tutorIds) next[id] = true;
+            return next;
+          });
+        }
+        setSelection(EMPTY_SELECTION);
+        return;
+      }
+      if (e.key === "Escape") { setSelection(EMPTY_SELECTION); setMarqueeRect(null); setTextEditor(null); if (tool !== "hand") setTool("select"); return; }
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         const k = e.key.toLowerCase();
         if (k === "v" || k === "1") setTool("select");
@@ -224,7 +268,7 @@ export function BoardStage({
     window.addEventListener("keyup", onKeyUp);
     return () => { window.removeEventListener("keydown", onKeyDown); window.removeEventListener("keyup", onKeyUp); };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- recenter/zoomBy declared later; handlers read current state via closures
-  }, [selected, pushHistory, undo, redo, tool]);
+  }, [selection, sketches, pushHistory, undo, redo, tool]);
 
   const toWorld = useCallback((clientX: number, clientY: number): Point => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -290,18 +334,19 @@ export function BoardStage({
     const sk = hitSketch(p);
     if (sk) {
       setSketches((prev) => prev.filter((s) => s.id !== sk.id));
-      setSelected((sel) => (sel?.kind === "sketch" && sel.id === sk.id ? null : sel));
+      setSelection((sel) => ({ ...sel, sketchIds: sel.sketchIds.filter((id) => id !== sk.id) }));
       return;
     }
     const it = hitTutor(p);
     if (it) {
       const ids = tutorClusterIds(it);
+      const del = new Set(ids);
       setHiddenTutorIds((prev) => {
         const next = { ...prev };
         for (const id of ids) next[id] = true;
         return next;
       });
-      setSelected((sel) => (sel?.kind === "tutor" && ids.includes(sel.id) ? null : sel));
+      setSelection((sel) => ({ ...sel, tutorIds: sel.tutorIds.filter((id) => !del.has(id)) }));
     }
   }, [hitSketch, hitTutor, tutorClusterIds]);
 
@@ -337,13 +382,15 @@ export function BoardStage({
     }
 
     if (effectiveTool === "select") {
-      if (selected?.kind === "sketch") {
-        const sel = sketches.find((s) => s.id === selected.id);
-        if (sel) {
-          const handle = hitHandle(sel, world, 8 / camera.z);
+      // Resize handle for a single selected sketch.
+      if (selection.sketchIds.length === 1 && selection.tutorIds.length === 0) {
+        const selSketch = sketches.find((s) => s.id === selection.sketchIds[0]);
+        if (selSketch) {
+          const handle = hitHandle(selSketch, world, 8 / camera.z);
           if (handle) {
             pushHistory();
-            dragRef.current = { kind: "resize-sketch", pointerId: e.pointerId, id: sel.id, handle, startWorld: world, origin: cloneSketch(sel) };
+            dragRef.current = { kind: "resize-sketch", pointerId: e.pointerId, id: selSketch.id, handle, startWorld: world, origin: cloneSketch(selSketch) };
+            setUserPanned(true);
             return;
           }
         }
@@ -351,28 +398,69 @@ export function BoardStage({
 
       const sk = hitSketch(world);
       if (sk) {
-        setSelected({ kind: "sketch", id: sk.id });
+        const additive = e.shiftKey;
+        let nextSel: Selection;
+        if (additive) {
+          const exists = selection.sketchIds.includes(sk.id);
+          nextSel = {
+            sketchIds: exists ? selection.sketchIds.filter((id) => id !== sk.id) : [...selection.sketchIds, sk.id],
+            tutorIds: selection.tutorIds,
+          };
+        } else if (selection.sketchIds.includes(sk.id)) {
+          nextSel = selection; // keep current (possibly mixed) selection for group drag
+        } else {
+          nextSel = { sketchIds: [sk.id], tutorIds: [] };
+        }
+        setSelection(nextSel);
         pushHistory();
-        dragRef.current = { kind: "move-sketch", pointerId: e.pointerId, id: sk.id, startWorld: world, origin: cloneSketch(sk) };
-        setUserPanned(true);
-        return;
-      }
-      const it = hitTutor(world);
-      if (it) {
-        setSelected({ kind: "tutor", id: it.id });
-        pushHistory();
-        const ids = tutorClusterIds(it);
-        const origins: Record<string, { dx: number; dy: number }> = {};
-        for (const id of ids) origins[id] = offsets[id] ?? { dx: 0, dy: 0 };
-        dragRef.current = { kind: "move-tutor", pointerId: e.pointerId, ids, startWorld: world, origins };
+        const sketchIds = nextSel.sketchIds.includes(sk.id) ? nextSel.sketchIds : [sk.id];
+        const sketchOrigins: Record<string, SketchElement> = {};
+        for (const id of sketchIds) {
+          const src = sketches.find((s) => s.id === id);
+          if (src) sketchOrigins[id] = cloneSketch(src);
+        }
+        const tutorIds = nextSel.tutorIds;
+        const tutorOrigins: Record<string, { dx: number; dy: number }> = {};
+        for (const id of tutorIds) tutorOrigins[id] = offsets[id] ?? { dx: 0, dy: 0 };
+        dragRef.current = { kind: "move-selection", pointerId: e.pointerId, startWorld: world, tutorIds, tutorOrigins, sketchIds, sketchOrigins };
         setUserPanned(true);
         return;
       }
 
-      // Empty area in Select mode: deselect and allow drag-to-pan.
-      // (No marquee yet; explicit pan keeps navigation predictable.)
-      setSelected(null);
-      beginPan(e.pointerId, e.clientX, e.clientY);
+      const it = hitTutor(world);
+      if (it) {
+        const ids = tutorClusterIds(it);
+        const additive = e.shiftKey;
+        let nextSel: Selection;
+        if (additive) {
+          const allSelected = ids.every((id) => selection.tutorIds.includes(id));
+          nextSel = {
+            sketchIds: selection.sketchIds,
+            tutorIds: allSelected ? selection.tutorIds.filter((id) => !ids.includes(id)) : Array.from(new Set([...selection.tutorIds, ...ids])),
+          };
+        } else {
+          const already = ids.length > 0 && ids.every((id) => selection.tutorIds.includes(id));
+          nextSel = already ? selection : { sketchIds: [], tutorIds: ids };
+        }
+        setSelection(nextSel);
+        pushHistory();
+        const tutorIds = nextSel.tutorIds.length > 0 ? nextSel.tutorIds : ids;
+        const tutorOrigins: Record<string, { dx: number; dy: number }> = {};
+        for (const id of tutorIds) tutorOrigins[id] = offsets[id] ?? { dx: 0, dy: 0 };
+        const sketchOrigins: Record<string, SketchElement> = {};
+        for (const id of nextSel.sketchIds) {
+          const src = sketches.find((s) => s.id === id);
+          if (src) sketchOrigins[id] = cloneSketch(src);
+        }
+        dragRef.current = { kind: "move-selection", pointerId: e.pointerId, startWorld: world, tutorIds, tutorOrigins, sketchIds: nextSel.sketchIds, sketchOrigins };
+        setUserPanned(true);
+        return;
+      }
+
+      // Empty area: marquee selection (Shift keeps existing selection).
+      if (!e.shiftKey) setSelection(EMPTY_SELECTION);
+      setMarqueeRect({ x: world.x, y: world.y, w: 0, h: 0 });
+      dragRef.current = { kind: "marquee", pointerId: e.pointerId, startWorld: world, currentWorld: world, additive: e.shiftKey, base: e.shiftKey ? selection : EMPTY_SELECTION };
       return;
     }
 
@@ -382,7 +470,7 @@ export function BoardStage({
       const el: SketchElement = { id, kind: "pen", points: [world], color: strokeColor, width: strokeWidth };
       setSketches((prev) => [...prev, el]);
       activePenPointsRef.current = [world];
-      setSelected(null);
+      setSelection(EMPTY_SELECTION);
       dragRef.current = { kind: "draw-pen", pointerId: e.pointerId, id };
       setUserPanned(true);
       return;
@@ -393,7 +481,7 @@ export function BoardStage({
       const id = sketchId();
       const el: SketchElement = { id, kind: effectiveTool, x1: world.x, y1: world.y, x2: world.x, y2: world.y, color: strokeColor, width: strokeWidth };
       setSketches((prev) => [...prev, el]);
-      setSelected({ kind: "sketch", id });
+      setSelection({ sketchIds: [id], tutorIds: [] });
       dragRef.current = { kind: "draw-shape", pointerId: e.pointerId, id, tool: effectiveTool, start: world };
       setUserPanned(true);
       return;
@@ -404,7 +492,7 @@ export function BoardStage({
       const id = sketchId();
       const el: SketchElement = { id, kind: effectiveTool, x: world.x, y: world.y, w: 0, h: 0, color: strokeColor, width: strokeWidth, fill: "none" };
       setSketches((prev) => [...prev, el]);
-      setSelected({ kind: "sketch", id });
+      setSelection({ sketchIds: [id], tutorIds: [] });
       dragRef.current = { kind: "draw-shape", pointerId: e.pointerId, id, tool: effectiveTool, start: world };
       setUserPanned(true);
       return;
@@ -416,7 +504,7 @@ export function BoardStage({
       pushHistory();
       const el: SketchElement = { id, kind: "text", x: world.x, y: world.y, text: "", color: strokeColor, width: strokeWidth, fontSize };
       setSketches((prev) => [...prev, el]);
-      setSelected({ kind: "sketch", id });
+      setSelection({ sketchIds: [id], tutorIds: [] });
       setTextEditor({ id, x: world.x, y: world.y, value: "", fontSize, color: strokeColor });
       setTool("select");
       return;
@@ -439,24 +527,31 @@ export function BoardStage({
       return;
     }
 
-    if (drag.kind === "move-tutor") {
-      const dx = world.x - drag.startWorld.x;
-      const dy = world.y - drag.startWorld.y;
-      setOffsets((prev) => {
-        const next = { ...prev };
-        for (const id of drag.ids) {
-          const o = drag.origins[id] ?? { dx: 0, dy: 0 };
-          next[id] = { dx: o.dx + dx, dy: o.dy + dy };
-        }
-        return next;
-      });
+    if (drag.kind === "marquee") {
+      drag.currentWorld = world;
+      setMarqueeRect(normalizeRect(drag.startWorld.x, drag.startWorld.y, world.x - drag.startWorld.x, world.y - drag.startWorld.y));
       return;
     }
 
-    if (drag.kind === "move-sketch") {
+    if (drag.kind === "move-selection") {
       const dx = world.x - drag.startWorld.x;
       const dy = world.y - drag.startWorld.y;
-      setSketches((prev) => prev.map((s) => (s.id === drag.id ? translateElement(drag.origin, dx, dy) : s)));
+      if (drag.tutorIds.length > 0) {
+        setOffsets((prev) => {
+          const next = { ...prev };
+          for (const id of drag.tutorIds) {
+            const o = drag.tutorOrigins[id] ?? { dx: 0, dy: 0 };
+            next[id] = { dx: o.dx + dx, dy: o.dy + dy };
+          }
+          return next;
+        });
+      }
+      if (drag.sketchIds.length > 0) {
+        setSketches((prev) => prev.map((s) => {
+          const origin = drag.sketchOrigins[s.id];
+          return origin ? translateElement(origin, dx, dy) : s;
+        }));
+      }
       return;
     }
 
@@ -514,6 +609,22 @@ export function BoardStage({
     const drag = dragRef.current;
     if (drag && drag.pointerId === e.pointerId) {
       if (drag.kind === "pan") setIsPanning(false);
+      if (drag.kind === "marquee") {
+        const r = normalizeRect(drag.startWorld.x, drag.startWorld.y, drag.currentWorld.x - drag.startWorld.x, drag.currentWorld.y - drag.startWorld.y);
+        const isClick = r.w < 4 && r.h < 4;
+        if (!isClick) {
+          const pickedSketchIds = sketches.filter((sk) => rectsOverlap(elementBounds(sk), r, 0)).map((sk) => sk.id);
+          const pickedTutorIds = visibleItems.filter((it) => {
+            const b = itemWorldBounds(it);
+            return b ? rectsOverlap(b, r, 0) : false;
+          }).map((it) => it.id);
+          const next: Selection = drag.additive
+            ? { sketchIds: Array.from(new Set([...drag.base.sketchIds, ...pickedSketchIds])), tutorIds: Array.from(new Set([...drag.base.tutorIds, ...pickedTutorIds])) }
+            : { sketchIds: pickedSketchIds, tutorIds: pickedTutorIds };
+          setSelection(next);
+        }
+        setMarqueeRect(null);
+      }
       if (drag.kind === "draw-shape") {
         setSketches((prev) => prev.filter((s) => {
           if (s.id !== drag.id) return true;
@@ -621,16 +732,18 @@ export function BoardStage({
     setSketches([]);
     setOffsets({});
     setHiddenTutorIds({});
-    setSelected(null);
+    setSelection(EMPTY_SELECTION);
+    setMarqueeRect(null);
     setTextEditor(null);
     activePenPointsRef.current = null;
   };
 
   const viewBox = `${camera.x} ${camera.y} ${size.w / camera.z} ${size.h / camera.z}`;
 
-  const selectedSketch = selected?.kind === "sketch" ? sketches.find((s) => s.id === selected.id) ?? null : null;
-  const selectedTutor = selected?.kind === "tutor" ? visibleItems.find((s) => s.id === selected.id) ?? null : null;
-  const selectedTutorBounds = selectedTutor ? itemWorldBounds(selectedTutor) : null;
+  const selectedSketches = sketches.filter((s) => selection.sketchIds.includes(s.id));
+  const primarySelectedSketch = selection.sketchIds.length === 1 ? (selectedSketches[0] ?? null) : null;
+  const selectionBox = selectionBounds(selection, sketches, visibleItems, itemWorldBounds);
+  const showResizeHandles = !!primarySelectedSketch && selection.tutorIds.length === 0 && primarySelectedSketch.kind !== "pen" && primarySelectedSketch.kind !== "text";
 
   const cursor = (() => {
     if (isPanning) return "grabbing";
@@ -654,6 +767,7 @@ export function BoardStage({
       onPointerLeave={onPointerUp}
       onPointerCancel={() => {
         if (dragRef.current?.kind === "pan") setIsPanning(false);
+        if (dragRef.current?.kind === "marquee") setMarqueeRect(null);
         dragRef.current = null;
         activePenPointsRef.current = null;
       }}
@@ -663,7 +777,7 @@ export function BoardStage({
         const world = toWorld(e.clientX, e.clientY);
         const sk = hitSketch(world);
         if (sk && sk.kind === "text") {
-          setSelected({ kind: "sketch", id: sk.id });
+          setSelection({ sketchIds: [sk.id], tutorIds: [] });
           setTextEditor({ id: sk.id, x: sk.x, y: sk.y, value: sk.text, fontSize: sk.fontSize, color: sk.color });
         }
       }}
@@ -699,14 +813,16 @@ export function BoardStage({
         </g>
 
         {/* selection */}
-        {selectedSketch && selectedSketch.kind !== "pen" && (
+        {selectionBox && hasSelection(selection) && !marqueeRect && (
           <SelectionBox
-            bounds={elementBounds(selectedSketch)}
-            dashed={selectedSketch.kind === "text"}
-            showHandles={selectedSketch.kind !== "text"}
+            bounds={selectionBox}
+            dashed={selection.tutorIds.length > 0 && selection.sketchIds.length === 0}
+            showHandles={showResizeHandles}
           />
         )}
-        {selectedTutorBounds && <SelectionBox bounds={selectedTutorBounds} dashed showHandles={false} />}
+        {marqueeRect && (
+          <rect x={marqueeRect.x} y={marqueeRect.y} width={marqueeRect.w} height={marqueeRect.h} fill="rgba(15,118,110,0.06)" stroke="#0f766e" strokeWidth={1.2} strokeDasharray="6 4" />
+        )}
       </svg>
 
       {/* text editor overlay */}
@@ -727,7 +843,7 @@ export function BoardStage({
                 const v = curr.value.trim();
                 if (!v) {
                   setSketches((prev) => prev.filter((sk) => sk.id !== curr.id));
-                  setSelected((sel) => (sel?.kind === "sketch" && sel.id === curr.id ? null : sel));
+                  setSelection((sel) => ({ ...sel, sketchIds: sel.sketchIds.filter((id) => id !== curr.id) }));
                 }
               }
               return null;
@@ -739,7 +855,7 @@ export function BoardStage({
               setTextEditor((curr) => {
                 if (curr && !curr.value.trim()) {
                   setSketches((prev) => prev.filter((sk) => sk.id !== curr.id));
-                  setSelected((sel) => (sel?.kind === "sketch" && sel.id === curr.id ? null : sel));
+                  setSelection((sel) => ({ ...sel, sketchIds: sel.sketchIds.filter((id) => id !== curr.id) }));
                 }
                 return null;
               });
@@ -776,15 +892,15 @@ export function BoardStage({
       {/* left toolbar */}
       <div className="pointer-events-none absolute left-3 top-1/2 z-30 -translate-y-1/2 hidden md:block" data-board-ui="true">
         <div className="pointer-events-auto flex flex-col gap-1 rounded-2xl border border-stone-200/80 bg-white/95 p-1.5 shadow-[0_8px_28px_rgba(28,25,23,0.10)] backdrop-blur-md">
-          <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="S?lection (V) ? d?placer les objets" icon={<IconSelect />} />
+          <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="Sélection (V) — déplacer les objets" icon={<IconSelect />} />
           <ToolBtn active={effectiveTool === "hand"} onClick={() => setTool("hand")} label="Main (H / Espace) — naviguer" icon={<IconHand />} />
           <div className="my-0.5 h-px bg-stone-200" />
           <ToolBtn active={effectiveTool === "pen"} onClick={() => setTool("pen")} label="Crayon (P)" icon={<IconPen />} />
           <ToolBtn active={effectiveTool === "line"} onClick={() => setTool("line")} label="Ligne (L)" icon={<IconLine />} />
-          <ToolBtn active={effectiveTool === "arrow"} onClick={() => setTool("arrow")} label="Fl?che (A)" icon={<IconArrow />} />
+          <ToolBtn active={effectiveTool === "arrow"} onClick={() => setTool("arrow")} label="Flèche (A)" icon={<IconArrow />} />
           <ToolBtn active={effectiveTool === "rect"} onClick={() => setTool("rect")} label="Rectangle (R)" icon={<IconRect />} />
           <ToolBtn active={effectiveTool === "ellipse"} onClick={() => setTool("ellipse")} label="Cercle (O)" icon={<IconEllipse />} />
-          <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T) — cliquer pour ?crire" icon={<IconText />} />
+          <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T) — cliquer pour écrire" icon={<IconText />} />
           <div className="my-0.5 h-px bg-stone-200" />
           <ToolBtn active={effectiveTool === "eraser"} onClick={() => setTool("eraser")} label="Gomme (E)" icon={<IconEraser />} />
         </div>
@@ -821,7 +937,7 @@ export function BoardStage({
           </div>
           <div className="mx-1 h-5 w-px bg-stone-200" />
           <button onClick={undo} className="rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800" title="Annuler (Ctrl+Z)">Annuler</button>
-          <button onClick={redo} className="rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800" title="R?tablir (Ctrl+Y)">R?tablir</button>
+          <button onClick={redo} className="rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800" title="Rétablir (Ctrl+Y)">Rétablir</button>
           <button
             onClick={clearEdits}
             className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 transition hover:bg-red-50 hover:text-red-600"
@@ -838,12 +954,12 @@ export function BoardStage({
       {/* mobile toolbar */}
       <div className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3 md:hidden ${items.length > 0 ? "bottom-[210px]" : "bottom-4"}`} data-board-ui="true">
         <div className="pointer-events-auto flex items-center gap-1 overflow-x-auto rounded-2xl border border-stone-200/80 bg-white/95 p-1.5 shadow-[0_8px_28px_rgba(28,25,23,0.10)] backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="S?lection (V)" icon={<IconSelect />} />
+          <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="Sélection (V)" icon={<IconSelect />} />
           <ToolBtn active={effectiveTool === "hand"} onClick={() => setTool("hand")} label="Main (H)" icon={<IconHand />} />
           <div className="mx-0.5 h-6 w-px shrink-0 bg-stone-200" />
           <ToolBtn active={effectiveTool === "pen"} onClick={() => setTool("pen")} label="Crayon (P)" icon={<IconPen />} />
           <ToolBtn active={effectiveTool === "line"} onClick={() => setTool("line")} label="Ligne (L)" icon={<IconLine />} />
-          <ToolBtn active={effectiveTool === "arrow"} onClick={() => setTool("arrow")} label="Fl?che (A)" icon={<IconArrow />} />
+          <ToolBtn active={effectiveTool === "arrow"} onClick={() => setTool("arrow")} label="Flèche (A)" icon={<IconArrow />} />
           <ToolBtn active={effectiveTool === "rect"} onClick={() => setTool("rect")} label="Rectangle (R)" icon={<IconRect />} />
           <ToolBtn active={effectiveTool === "ellipse"} onClick={() => setTool("ellipse")} label="Cercle (O)" icon={<IconEllipse />} />
           <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T)" icon={<IconText />} />
@@ -872,7 +988,7 @@ export function BoardStage({
       {items.length === 0 && (
         <div className="pointer-events-none absolute bottom-6 left-1/2 z-20 hidden -translate-x-1/2 lg:block">
           <div className="rounded-full bg-white/80 px-3.5 py-1.5 text-[11px] text-stone-400 shadow-sm ring-1 ring-stone-200/60 backdrop-blur">
-            Sélection = déplacer · Main/Espace = naviguer · Molette = déplacer · Ctrl+molette = zoom · T = texte
+          S?lection = d?placer ? Main/Espace = naviguer ? Molette = d?placer ? Ctrl+molette = zoom ? T = texte
           </div>
         </div>
       )}
