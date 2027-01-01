@@ -988,7 +988,7 @@ export function BoardStage({
       {items.length === 0 && (
         <div className="pointer-events-none absolute bottom-6 left-1/2 z-20 hidden -translate-x-1/2 lg:block">
           <div className="rounded-full bg-white/80 px-3.5 py-1.5 text-[11px] text-stone-400 shadow-sm ring-1 ring-stone-200/60 backdrop-blur">
-          S?lection = d?placer ? Main/Espace = naviguer ? Molette = d?placer ? Ctrl+molette = zoom ? T = texte
+          Sélection = déplacer · Main/Espace = naviguer · Molette = déplacer · Ctrl+molette = zoom · T = texte
           </div>
         </div>
       )}

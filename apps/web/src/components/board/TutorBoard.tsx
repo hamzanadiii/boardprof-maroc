@@ -307,13 +307,13 @@ export default function TutorBoard() {
               </div>
               <div className="min-w-0">
                 <span className="block truncate text-[15px] font-semibold leading-tight tracking-[-0.01em] text-stone-900">{t.brand}</span>
-                <span className="hidden text-[11px] text-stone-400 sm:block">Math ? 2BAC PC</span>
+                <span className="hidden text-[11px] text-stone-400 sm:block">Math · 2BAC PC</span>
               </div>
             </div>
             <span className="hidden h-6 w-px shrink-0 bg-stone-200 md:block" />
             <div className="hidden min-w-0 items-center gap-2 md:flex">
               <span className="shrink-0 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[10px] font-semibold tracking-[0.06em] text-stone-500">2BAC PC</span>
-              <span className="truncate text-[13px] text-stone-500">{"D?rivation et ?tude des fonctions"}</span>
+              <span className="truncate text-[13px] text-stone-500">{"Dérivation et étude des fonctions"}</span>
             </div>
           </div>
 
