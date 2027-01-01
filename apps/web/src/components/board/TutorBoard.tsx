@@ -453,39 +453,41 @@ export default function TutorBoard() {
           {currentStep && (
             <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 w-[min(760px,calc(100%-1.5rem))] -translate-x-1/2 sm:bottom-5 sm:w-[min(760px,calc(100%-2rem))]" dir={script === "arabic" ? "rtl" : "ltr"}>
               <div className="pointer-events-auto rounded-[24px] border border-stone-200/80 bg-[#fcfcfa]/96 p-3.5 shadow-[0_10px_40px_rgba(28,25,23,0.12)] backdrop-blur-md sm:p-4">
-                <div className="flex items-start gap-3">
-                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-600 text-[13px] font-bold text-white shadow-sm">
-                    {stepIndex + 1}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-teal-700">
-                        {getStepLabel(activePlan, stepIndex, script)}
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
+                    <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-600 text-[13px] font-bold text-white shadow-sm">
+                      {stepIndex + 1}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-teal-700">
+                          {getStepLabel(activePlan, stepIndex, script)}
+                        </p>
+                        {isWriting && (
+                          <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-400">
+                            <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-teal-500" />
+                            {t.writing}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-[15px] leading-7 text-stone-800 sm:text-[17px] sm:leading-8">
+                        {(currentStep as { content_darija?: string }).content_darija}
                       </p>
-                      {isWriting && (
-                        <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-400">
-                          <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-teal-500" />
-                          {t.writing}
-                        </span>
+
+                      {visibleHints.length > 0 && (
+                        <div className="mt-3 space-y-1.5 border-t border-stone-100 pt-3">
+                          {visibleHints.map((h) => (
+                            <div key={h.level} className="flex gap-2 text-[13px] leading-6 text-stone-600">
+                              <span className="font-mono text-[11px] text-amber-600">{h.level}.</span>
+                              <span>{h.hint}</span>
+                            </div>
+                          ))}
+                        </div>
                       )}
                     </div>
-                    <p className="mt-1.5 text-[17px] leading-8 text-stone-800">
-                      {(currentStep as { content_darija?: string }).content_darija}
-                    </p>
-
-                    {visibleHints.length > 0 && (
-                      <div className="mt-3 space-y-1.5 border-t border-stone-100 pt-3">
-                        {visibleHints.map((h) => (
-                          <div key={h.level} className="flex gap-2 text-[13px] leading-6 text-stone-600">
-                            <span className="font-mono text-[11px] text-amber-600">{h.level}.</span>
-                            <span>{h.hint}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-2 self-start ps-1">
+                  <div className="flex shrink-0 items-center justify-end gap-2 self-end sm:self-start sm:ps-1">
                     <button
                       onClick={() => setRevealedHints((h) => Math.min(correction.hint_ladder.length, h + 1))}
                       className="rounded-xl px-3 py-2 text-[12px] font-medium text-amber-700 transition hover:bg-amber-50"
