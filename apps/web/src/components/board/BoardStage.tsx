@@ -61,17 +61,13 @@ function rectsOverlap(a: Rect, b: Rect, pad = 8): boolean {
   return !(a.x + a.w + pad < b.x || b.x + b.w + pad < a.x || a.y + a.h + pad < b.y || b.y + b.h + pad < a.y);
 }
 
+const SNAP_GRID = 20;
+function snapValue(v: number, enabled: boolean): number { return enabled ? Math.round(v / SNAP_GRID) * SNAP_GRID : v; }
+function snapPoint(p: Point, enabled: boolean): Point { return enabled ? { x: snapValue(p.x, true), y: snapValue(p.y, true) } : p; }
+
 type Selection = { sketchIds: string[]; tutorIds: string[] };
 const EMPTY_SELECTION: Selection = { sketchIds: [], tutorIds: [] };
 function hasSelection(sel: Selection) { return sel.sketchIds.length > 0 || sel.tutorIds.length > 0; }
-function sameSelection(a: Selection, b: Selection) {
-  if (a.sketchIds.length !== b.sketchIds.length || a.tutorIds.length !== b.tutorIds.length) return false;
-  const as = new Set(a.sketchIds); const bs = new Set(b.sketchIds);
-  for (const id of as) if (!bs.has(id)) return false;
-  const at = new Set(a.tutorIds); const bt = new Set(b.tutorIds);
-  for (const id of at) if (!bt.has(id)) return false;
-  return true;
-}
 function selectionBounds(sel: Selection, sketches: SketchElement[], items: RenderItem[], itemWorldBounds: (it: RenderItem) => Rect | null): Rect | null {
   const rects: Rect[] = [];
   for (const s of sketches) if (sel.sketchIds.includes(s.id)) rects.push(elementBounds(s));
@@ -106,6 +102,7 @@ export function BoardStage({
   followKey?: string | number;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const [size, setSize] = useState({ w: 1200, h: 800 });
   const [camera, setCamera] = useState<Camera>(DEFAULT_CAMERA);
   const [userPanned, setUserPanned] = useState(false);
@@ -113,6 +110,8 @@ export function BoardStage({
   const [tool, setTool] = useState<SketchTool>("select");
   const [strokeColor, setStrokeColor] = useState<string>(SKETCH_COLORS[0].value);
   const [strokeWidth, setStrokeWidth] = useState<number>(SKETCH_WIDTHS[1].value);
+  const [showGrid, setShowGrid] = useState(true);
+  const [snapEnabled, setSnapEnabled] = useState(false);
   const [sketches, setSketches] = useState<SketchElement[]>([]);
   const [offsets, setOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
   const [hiddenTutorIds, setHiddenTutorIds] = useState<Record<string, boolean>>({});
@@ -479,10 +478,11 @@ export function BoardStage({
     if (effectiveTool === "line" || effectiveTool === "arrow") {
       pushHistory();
       const id = sketchId();
-      const el: SketchElement = { id, kind: effectiveTool, x1: world.x, y1: world.y, x2: world.x, y2: world.y, color: strokeColor, width: strokeWidth };
+      const start = snapPoint(world, snapEnabled);
+      const el: SketchElement = { id, kind: effectiveTool, x1: start.x, y1: start.y, x2: start.x, y2: start.y, color: strokeColor, width: strokeWidth };
       setSketches((prev) => [...prev, el]);
       setSelection({ sketchIds: [id], tutorIds: [] });
-      dragRef.current = { kind: "draw-shape", pointerId: e.pointerId, id, tool: effectiveTool, start: world };
+      dragRef.current = { kind: "draw-shape", pointerId: e.pointerId, id, tool: effectiveTool, start: snapPoint(world, snapEnabled) };
       setUserPanned(true);
       return;
     }
@@ -490,10 +490,11 @@ export function BoardStage({
     if (effectiveTool === "rect" || effectiveTool === "ellipse") {
       pushHistory();
       const id = sketchId();
-      const el: SketchElement = { id, kind: effectiveTool, x: world.x, y: world.y, w: 0, h: 0, color: strokeColor, width: strokeWidth, fill: "none" };
+      const start = snapPoint(world, snapEnabled);
+      const el: SketchElement = { id, kind: effectiveTool, x: start.x, y: start.y, w: 0, h: 0, color: strokeColor, width: strokeWidth, fill: "none" };
       setSketches((prev) => [...prev, el]);
       setSelection({ sketchIds: [id], tutorIds: [] });
-      dragRef.current = { kind: "draw-shape", pointerId: e.pointerId, id, tool: effectiveTool, start: world };
+      dragRef.current = { kind: "draw-shape", pointerId: e.pointerId, id, tool: effectiveTool, start };
       setUserPanned(true);
       return;
     }
@@ -502,10 +503,11 @@ export function BoardStage({
       const id = sketchId();
       const fontSize = 28;
       pushHistory();
-      const el: SketchElement = { id, kind: "text", x: world.x, y: world.y, text: "", color: strokeColor, width: strokeWidth, fontSize };
+      const start = snapPoint(world, snapEnabled);
+      const el: SketchElement = { id, kind: "text", x: start.x, y: start.y, text: "", color: strokeColor, width: strokeWidth, fontSize };
       setSketches((prev) => [...prev, el]);
       setSelection({ sketchIds: [id], tutorIds: [] });
-      setTextEditor({ id, x: world.x, y: world.y, value: "", fontSize, color: strokeColor });
+      setTextEditor({ id, x: start.x, y: start.y, value: "", fontSize, color: strokeColor });
       setTool("select");
       return;
     }
@@ -536,12 +538,14 @@ export function BoardStage({
     if (drag.kind === "move-selection") {
       const dx = world.x - drag.startWorld.x;
       const dy = world.y - drag.startWorld.y;
+      const sdx = snapValue(dx, snapEnabled);
+      const sdy = snapValue(dy, snapEnabled);
       if (drag.tutorIds.length > 0) {
         setOffsets((prev) => {
           const next = { ...prev };
           for (const id of drag.tutorIds) {
             const o = drag.tutorOrigins[id] ?? { dx: 0, dy: 0 };
-            next[id] = { dx: o.dx + dx, dy: o.dy + dy };
+            next[id] = { dx: o.dx + sdx, dy: o.dy + sdy };
           }
           return next;
         });
@@ -549,15 +553,17 @@ export function BoardStage({
       if (drag.sketchIds.length > 0) {
         setSketches((prev) => prev.map((s) => {
           const origin = drag.sketchOrigins[s.id];
-          return origin ? translateElement(origin, dx, dy) : s;
+          return origin ? translateElement(origin, sdx, sdy) : s;
         }));
       }
       return;
     }
 
     if (drag.kind === "resize-sketch") {
-      const dx = world.x - drag.startWorld.x;
-      const dy = world.y - drag.startWorld.y;
+      const rawDx = world.x - drag.startWorld.x;
+      const rawDy = world.y - drag.startWorld.y;
+      const dx = snapValue(rawDx, snapEnabled);
+      const dy = snapValue(rawDy, snapEnabled);
       setSketches((prev) => prev.map((s) => (s.id === drag.id ? moveHandle(drag.origin, drag.handle, dx, dy) : s)));
       return;
     }
@@ -573,11 +579,12 @@ export function BoardStage({
     }
 
     if (drag.kind === "draw-shape") {
+      const end = snapPoint(world, snapEnabled);
       setSketches((prev) => prev.map((s) => {
         if (s.id !== drag.id) return s;
         if ((drag.tool === "line" || drag.tool === "arrow") && (s.kind === "line" || s.kind === "arrow")) {
-          let x2 = world.x;
-          let y2 = world.y;
+          let x2 = end.x;
+          let y2 = end.y;
           if (e.shiftKey) {
             const snapped = snapAngle(drag.start.x, drag.start.y, world.x, world.y);
             x2 = snapped.x; y2 = snapped.y;
@@ -585,8 +592,8 @@ export function BoardStage({
           return { ...s, x2, y2 };
         }
         if ((drag.tool === "rect" || drag.tool === "ellipse") && (s.kind === "rect" || s.kind === "ellipse")) {
-          let dx = world.x - drag.start.x;
-          let dy = world.y - drag.start.y;
+          let dx = end.x - drag.start.x;
+          let dy = end.y - drag.start.y;
           if (e.shiftKey) {
             const m = Math.max(Math.abs(dx), Math.abs(dy));
             dx = Math.sign(dx || 1) * m;
@@ -738,6 +745,112 @@ export function BoardStage({
     activePenPointsRef.current = null;
   };
 
+  const exportPng = useCallback(async () => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    // Compute export bounds from content (tutor items + sketches) with padding
+    const tutorRects = visibleItems.map(itemWorldBounds).filter((r): r is Rect => !!r);
+    const sketchRects = sketches.map(elementBounds);
+    const all = unionRects([...tutorRects, ...sketchRects]);
+    const pad = 60;
+    const exportRect: Rect = all
+      ? { x: all.x - pad, y: all.y - pad, w: Math.max(320, all.w + pad * 2), h: Math.max(240, all.h + pad * 2) }
+      : { x: camera.x, y: camera.y, w: Math.max(320, size.w / camera.z), h: Math.max(240, size.h / camera.z) };
+
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    clone.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
+    clone.setAttribute("width", String(Math.ceil(exportRect.w)));
+    clone.setAttribute("height", String(Math.ceil(exportRect.h)));
+    clone.setAttribute("viewBox", `${exportRect.x} ${exportRect.y} ${exportRect.w} ${exportRect.h}`);
+
+    // Inline computed styles for foreignObject content (HTML widgets) so export keeps styling.
+    const sourceForeigns = Array.from(svg.querySelectorAll("foreignObject"));
+    const cloneForeigns = Array.from(clone.querySelectorAll("foreignObject"));
+    for (let i = 0; i < cloneForeigns.length && i < sourceForeigns.length; i++) {
+      const srcRoot = sourceForeigns[i];
+      const dstRoot = cloneForeigns[i];
+      const srcEls = [srcRoot, ...Array.from(srcRoot.querySelectorAll("*"))] as HTMLElement[];
+      const dstEls = [dstRoot, ...Array.from(dstRoot.querySelectorAll("*"))] as HTMLElement[];
+      for (let j = 0; j < dstEls.length && j < srcEls.length; j++) {
+        const cs = window.getComputedStyle(srcEls[j]);
+        const style = dstEls[j].style;
+        // Copy a compact set of properties that affect our widget rendering.
+        const props = [
+          "display","position","boxSizing","width","height","minWidth","minHeight","maxWidth","maxHeight",
+          "padding","paddingTop","paddingRight","paddingBottom","paddingLeft","margin","marginTop","marginRight","marginBottom","marginLeft",
+          "border","borderWidth","borderStyle","borderColor","borderRadius","borderTop","borderRight","borderBottom","borderLeft",
+          "background","backgroundColor","color","font","fontFamily","fontSize","fontWeight","fontStyle","lineHeight","letterSpacing","textAlign",
+          "whiteSpace","verticalAlign","overflow","overflowX","overflowY","gap","rowGap","columnGap","alignItems","justifyContent","justifyItems",
+          "flex","flexDirection","flexWrap","flexGrow","flexShrink","gridTemplateColumns","gridAutoRows","gridColumn","gridRow",
+          "boxShadow","opacity","transform"
+        ] as const;
+        for (const prop of props) {
+          const v = cs.getPropertyValue(prop);
+          if (v) style.setProperty(prop, v);
+        }
+      }
+      // Ensure XHTML namespace for foreignObject HTML content
+      for (const el of dstEls) {
+        if (el.tagName.toLowerCase() === "div" && !el.getAttribute("xmlns")) {
+          // no-op: browsers serialize fine; xmlns on html root not required for our simple case
+        }
+      }
+    }
+
+    // Ensure background
+    const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    bg.setAttribute("x", String(exportRect.x - 10));
+    bg.setAttribute("y", String(exportRect.y - 10));
+    bg.setAttribute("width", String(exportRect.w + 20));
+    bg.setAttribute("height", String(exportRect.h + 20));
+    bg.setAttribute("fill", "#f7f6f3");
+    clone.insertBefore(bg, clone.firstChild);
+
+    const serialized = new XMLSerializer().serializeToString(clone);
+    const svgBlob = new Blob([serialized], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+
+    const downloadBlob = (blob: Blob, name: string) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+
+    try {
+      const img = new Image();
+      img.decoding = "async";
+      const loaded = new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error("svg-image-load-failed"));
+      });
+      img.src = url;
+      await loaded;
+      const scale = Math.min(2, 4096 / Math.max(exportRect.w, exportRect.h, 1));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(exportRect.w * scale));
+      canvas.height = Math.max(1, Math.round(exportRect.h * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("no-canvas-context");
+      ctx.fillStyle = "#f7f6f3";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      ctx.drawImage(img, 0, 0);
+      const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!pngBlob) throw new Error("png-encode-failed");
+      downloadBlob(pngBlob, "boardprof-board.png");
+    } catch {
+      // Fallback: export SVG (more reliable for foreignObject widgets)
+      downloadBlob(svgBlob, "boardprof-board.svg");
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }, [visibleItems, sketches, itemWorldBounds, camera.x, camera.y, camera.z, size.w, size.h]);
+
   const viewBox = `${camera.x} ${camera.y} ${size.w / camera.z} ${size.h / camera.z}`;
 
   const selectedSketches = sketches.filter((s) => selection.sketchIds.includes(s.id));
@@ -782,7 +895,7 @@ export function BoardStage({
         }
       }}
     >
-      <svg width="100%" height="100%" viewBox={viewBox} xmlns="http://www.w3.org/2000/svg" style={{ display: "block" }}>
+      <svg ref={svgRef} width="100%" height="100%" viewBox={viewBox} xmlns="http://www.w3.org/2000/svg" style={{ display: "block" }}>
         <defs>
           <pattern id="bp-grid" x="0" y="0" width="40" height="40" patternUnits="userSpaceOnUse">
             <circle cx="1" cy="1" r="1" fill="#d6d3d1" opacity="0.55" />
@@ -792,7 +905,7 @@ export function BoardStage({
           </marker>
         </defs>
 
-        <rect x={camera.x - 2000} y={camera.y - 2000} width={size.w / camera.z + 4000} height={size.h / camera.z + 4000} fill="url(#bp-grid)" />
+        {showGrid && <rect x={camera.x - 2000} y={camera.y - 2000} width={size.w / camera.z + 4000} height={size.h / camera.z + 4000} fill="url(#bp-grid)" />}
 
         {/* tutor content (with per-item offsets) */}
         <g>
@@ -867,7 +980,7 @@ export function BoardStage({
             e.stopPropagation();
           }}
           onPointerDown={(e) => e.stopPropagation()}
-          placeholder="?cris ici..."
+          placeholder="Écris ici..."
           style={{
             position: "absolute",
             left: (textEditor.x - camera.x) * camera.z,
@@ -909,6 +1022,19 @@ export function BoardStage({
 
       <div className="pointer-events-none absolute left-1/2 top-3 z-30 w-[min(720px,calc(100%-1.5rem))] -translate-x-1/2" data-board-ui="true">
         <div className="pointer-events-auto mx-auto flex w-max max-w-full items-center gap-2 overflow-x-auto rounded-2xl border border-stone-200/80 bg-white/95 px-2.5 py-1.5 shadow-[0_6px_24px_rgba(28,25,23,0.08)] backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <button
+            onClick={() => setShowGrid((v) => !v)}
+            className={`rounded-lg px-2 py-1.5 text-[12px] font-medium transition ${showGrid ? "bg-stone-900 text-white" : "text-stone-500 hover:bg-stone-100 hover:text-stone-800"}`}
+            title="Grille"
+            aria-pressed={showGrid}
+          >Grille</button>
+          <button
+            onClick={() => setSnapEnabled((v) => !v)}
+            className={`rounded-lg px-2 py-1.5 text-[12px] font-medium transition ${snapEnabled ? "bg-teal-600 text-white" : "text-stone-500 hover:bg-stone-100 hover:text-stone-800"}`}
+            title="Snap"
+            aria-pressed={snapEnabled}
+          >Snap</button>
+          <div className="mx-1 h-5 w-px bg-stone-200" />
           <div className="flex items-center gap-1">
             {SKETCH_COLORS.map((c) => (
               <button
@@ -947,6 +1073,15 @@ export function BoardStage({
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
             <span className="hidden sm:inline">Effacer</span>
           </button>
+          <button
+            onClick={() => { void exportPng(); }}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-800"
+            title="Exporter PNG"
+            aria-label="Exporter PNG"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v10m0 0 3.5-3.5M12 13 8.5 9.5M5 17h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            <span className="hidden sm:inline">PNG</span>
+          </button>
         </div>
       </div>
 
@@ -964,6 +1099,10 @@ export function BoardStage({
           <ToolBtn active={effectiveTool === "ellipse"} onClick={() => setTool("ellipse")} label="Cercle (O)" icon={<IconEllipse />} />
           <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T)" icon={<IconText />} />
           <ToolBtn active={effectiveTool === "eraser"} onClick={() => setTool("eraser")} label="Gomme (E)" icon={<IconEraser />} />
+          <div className="mx-0.5 h-6 w-px shrink-0 bg-stone-200" />
+          <button onClick={() => setShowGrid((v) => !v)} className={`shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${showGrid ? "bg-stone-900 text-white" : "text-stone-500 hover:bg-stone-100"}`} aria-pressed={showGrid} title="Grille">Grille</button>
+          <button onClick={() => setSnapEnabled((v) => !v)} className={`shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${snapEnabled ? "bg-teal-600 text-white" : "text-stone-500 hover:bg-stone-100"}`} aria-pressed={snapEnabled} title="Snap">Snap</button>
+          <button onClick={() => { void exportPng(); }} className="shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" title="Exporter PNG" aria-label="Exporter PNG">PNG</button>
         </div>
       </div>
       {/* zoom controls */}
