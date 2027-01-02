@@ -40,7 +40,17 @@ export type TextElement = SketchBase & {
   fontSize: number;
 };
 
-export type SketchElement = PenElement | LineElement | RectElement | TextElement;
+export type ImageElement = SketchBase & {
+  kind: "image";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  src: string; // data URL or object URL
+  name?: string;
+};
+
+export type SketchElement = PenElement | LineElement | RectElement | TextElement | ImageElement;
 
 export type SketchBounds = { x: number; y: number; w: number; h: number };
 
@@ -97,6 +107,8 @@ export function elementBounds(el: SketchElement): SketchBounds {
       const h = Math.max(el.fontSize * 1.4, lines.length * el.fontSize * 1.35);
       return { x: el.x - 4, y: el.y - 4, w: w + 8, h: h + 8 };
     }
+    case "image":
+      return { x: el.x, y: el.y, w: el.w, h: el.h };
   }
 }
 
@@ -142,6 +154,7 @@ export function hitTest(el: SketchElement, p: Point, radius = 8): boolean {
       return Math.abs(d - 1) <= 0.18;
     }
     case "text":
+    case "image":
       return inBox;
   }
 }
@@ -166,6 +179,7 @@ export function translateElement(el: SketchElement, dx: number, dy: number): Ske
     case "rect":
     case "ellipse":
     case "text":
+    case "image":
       return { ...el, x: el.x + dx, y: el.y + dy };
   }
 }
@@ -176,7 +190,7 @@ export function resizeElement(el: SketchElement, handle: string, dx: number, dy:
     if (handle === "end") return { ...el, x2: el.x2 + dx, y2: el.y2 + dy };
     return el;
   }
-  if (el.kind === "rect" || el.kind === "ellipse") {
+  if (el.kind === "rect" || el.kind === "ellipse" || el.kind === "image") {
     let { x, y, w, h } = el;
     if (handle.includes("e")) w += dx;
     if (handle.includes("s")) h += dy;
@@ -198,6 +212,9 @@ export function resizeElementToBounds(el: SketchElement, bounds: SketchBounds): 
   if (el.kind === "text") {
     return { ...el, x: bounds.x, y: bounds.y };
   }
+  if (el.kind === "image") {
+    return { ...el, x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h };
+  }
   // pen: scale points into bounds
   if (el.kind !== "pen") return el;
   const b = elementBounds(el);
@@ -213,7 +230,7 @@ export function resizeElementToBounds(el: SketchElement, bounds: SketchBounds): 
 
 export function moveHandle(el: SketchElement, handle: string, dx: number, dy: number): SketchElement {
   if (el.kind === "line" || el.kind === "arrow") return resizeElement(el, handle, dx, dy);
-  if (el.kind === "rect" || el.kind === "ellipse") return resizeElement(el, handle, dx, dy);
+  if (el.kind === "rect" || el.kind === "ellipse" || el.kind === "image") return resizeElement(el, handle, dx, dy);
   return translateElement(el, dx, dy);
 }
 

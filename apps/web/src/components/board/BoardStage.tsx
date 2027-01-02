@@ -108,6 +108,7 @@ export function BoardStage({
   const [userPanned, setUserPanned] = useState(false);
 
   const [tool, setTool] = useState<SketchTool>("select");
+  const [toolLocked, setToolLocked] = useState(false);
   const [strokeColor, setStrokeColor] = useState<string>(SKETCH_COLORS[0].value);
   const [strokeWidth, setStrokeWidth] = useState<number>(SKETCH_WIDTHS[1].value);
   const [showGrid, setShowGrid] = useState(true);
@@ -246,14 +247,15 @@ export function BoardStage({
       if (e.key === "Escape") { setSelection(EMPTY_SELECTION); setMarqueeRect(null); setTextEditor(null); if (tool !== "hand") setTool("select"); return; }
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         const k = e.key.toLowerCase();
+        if (k === "q") { setToolLocked((v) => !v); return; }
         if (k === "v" || k === "1") setTool("select");
         else if (k === "h") setTool("hand");
-        else if (k === "p" || k === "b") setTool("pen");
-        else if (k === "l") setTool("line");
-        else if (k === "a") setTool("arrow");
-        else if (k === "r") setTool("rect");
-        else if (k === "o") setTool("ellipse");
-        else if (k === "t") setTool("text");
+        else if (k === "p" || k === "7") setTool("pen");
+        else if (k === "l" || k === "6") setTool("line");
+        else if (k === "a" || k === "5") setTool("arrow");
+        else if (k === "r" || k === "2") setTool("rect");
+        else if (k === "o" || k === "4") setTool("ellipse");
+        else if (k === "t" || k === "8") setTool("text");
         else if (k === "e") setTool("eraser");
         else if (k === "0") recenter();
         else if (k === "+" || k === "=") zoomBy(1.1);
@@ -508,7 +510,7 @@ export function BoardStage({
       setSketches((prev) => [...prev, el]);
       setSelection({ sketchIds: [id], tutorIds: [] });
       setTextEditor({ id, x: start.x, y: start.y, value: "", fontSize, color: strokeColor });
-      setTool("select");
+      if (!toolLocked) setTool("select");
       return;
     }
   };
@@ -638,6 +640,13 @@ export function BoardStage({
           const b = elementBounds(s);
           return b.w > 3 || b.h > 3;
         }));
+        if (!toolLocked) {
+          setTool("select");
+          // keep the newly drawn shape selected (Excalidraw behavior)
+          setSelection((sel) => (sel.sketchIds.length === 1 && sel.sketchIds[0] === drag.id && sel.tutorIds.length === 0)
+            ? sel
+            : { sketchIds: [drag.id], tutorIds: [] });
+        }
       }
       if (drag.kind === "draw-pen") {
         const pts = activePenPointsRef.current ?? [];
@@ -651,6 +660,12 @@ export function BoardStage({
           const cleaned = smoothPenStroke(sourcePoints, target.color, target.width, target.id);
           return prev.map((s) => (s.id === drag.id ? cleaned : s));
         });
+        if (!toolLocked) {
+          setTool("select");
+          setSelection((sel) => (sel.sketchIds.length === 1 && sel.sketchIds[0] === drag.id && sel.tutorIds.length === 0)
+            ? sel
+            : { sketchIds: [drag.id], tutorIds: [] });
+        }
       }
       dragRef.current = null;
     }
@@ -680,6 +695,7 @@ export function BoardStage({
   }, [size.w, size.h]);
 
   // Native non-passive wheel so preventDefault works consistently (React wheel can be passive).
+  // Excalidraw-like navigation: pinch/ctrl+wheel zooms, wheel/trackpad scroll pans.
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -688,7 +704,7 @@ export function BoardStage({
       const rect = el.getBoundingClientRect();
       const point = { x: e.clientX - rect.left, y: e.clientY - rect.top };
 
-      // Ctrl/Cmd + wheel => zoom (trackpad pinch in most browsers)
+      // Ctrl/Cmd + wheel => zoom (trackpad pinch in most browsers, Excalidraw behavior)
       if (e.ctrlKey || e.metaKey) {
         const factor = Math.pow(0.98, e.deltaY);
         setUserPanned(true);
@@ -701,26 +717,9 @@ export function BoardStage({
         return;
       }
 
+      // Mouse wheel / trackpad two-finger scroll => pan canvas (Excalidraw default)
       const absX = Math.abs(e.deltaX);
       const absY = Math.abs(e.deltaY);
-      const looksLikeMouseWheel =
-        e.deltaMode === 1 ||
-        (e.deltaMode === 0 && absX === 0 && absY >= 40 && absY % 1 === 0);
-
-      // Mouse wheel zooms (common desktop expectation). Trackpad two-finger scroll pans.
-      if (looksLikeMouseWheel && !e.shiftKey) {
-        const factor = Math.pow(0.985, e.deltaY);
-        setUserPanned(true);
-        setCamera((cam) => {
-          const z = clamp(cam.z * factor, 0.2, 3);
-          const wx = cam.x + point.x / cam.z;
-          const wy = cam.y + point.y / cam.z;
-          return { z, x: wx - point.x / z, y: wy - point.y / z };
-        });
-        return;
-      }
-
-      // Trackpad / shift-wheel pan
       setUserPanned(true);
       setCamera((cam) => ({
         ...cam,
@@ -744,6 +743,52 @@ export function BoardStage({
     setTextEditor(null);
     activePenPointsRef.current = null;
   };
+
+  const addImageAtCenter = useCallback((file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const src = String(reader.result || "");
+      if (!src) return;
+      const img = new Image();
+      img.onload = () => {
+        const maxW = 420;
+        const scale = Math.min(1, maxW / Math.max(1, img.width));
+        const w = Math.max(120, Math.round(img.width * scale));
+        const h = Math.max(90, Math.round(img.height * scale));
+        const cx = camera.x + (size.w / camera.z) / 2 - w / 2;
+        const cy = camera.y + (size.h / camera.z) / 2 - h / 2;
+        const el: SketchElement = { id: sketchId(), kind: "image", x: cx, y: cy, w, h, src, name: file.name, color: "#1c1917", width: 1 };
+        pushHistory();
+        setSketches((prev) => [...prev, el]);
+        setSelection({ sketchIds: [el.id], tutorIds: [] });
+        setUserPanned(true);
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+  }, [camera.x, camera.y, camera.z, size.w, size.h, pushHistory]);
+
+  // Accept image upload / tool events from outside (answer panel).
+  useEffect(() => {
+    const onAddImage = (ev: Event) => {
+      const ce = ev as CustomEvent<{ file?: File }>;
+      const file = ce.detail?.file;
+      if (file) addImageAtCenter(file);
+    };
+    const onSetTool = (ev: Event) => {
+      const ce = ev as CustomEvent<{ tool?: SketchTool }>;
+      const t = ce.detail?.tool;
+      if (!t) return;
+      setTool(t);
+      containerRef.current?.focus?.();
+    };
+    window.addEventListener("boardprof:add-image", onAddImage as EventListener);
+    window.addEventListener("boardprof:set-tool", onSetTool as EventListener);
+    return () => {
+      window.removeEventListener("boardprof:add-image", onAddImage as EventListener);
+      window.removeEventListener("boardprof:set-tool", onSetTool as EventListener);
+    };
+  }, [addImageAtCenter]);
 
   const exportPng = useCallback(async () => {
     const svg = svgRef.current;
@@ -894,6 +939,20 @@ export function BoardStage({
           setTextEditor({ id: sk.id, x: sk.x, y: sk.y, value: sk.text, fontSize: sk.fontSize, color: sk.color });
         }
       }}
+      onDragOver={(e) => { if (Array.from(e.dataTransfer?.types ?? []).includes("Files")) e.preventDefault(); }}
+      onDrop={(e) => {
+        const file = Array.from(e.dataTransfer?.files ?? []).find((f) => f.type.startsWith("image/"));
+        if (!file) return;
+        e.preventDefault();
+        addImageAtCenter(file);
+      }}
+      onPaste={(e) => {
+        const file = Array.from(e.clipboardData?.items ?? []).map((it) => it.getAsFile()).find((f): f is File => !!f && f.type.startsWith("image/"));
+        if (!file) return;
+        e.preventDefault();
+        addImageAtCenter(file);
+      }}
+      tabIndex={0}
     >
       <svg ref={svgRef} width="100%" height="100%" viewBox={viewBox} xmlns="http://www.w3.org/2000/svg" style={{ display: "block" }}>
         <defs>
@@ -1005,37 +1064,27 @@ export function BoardStage({
       {/* left toolbar */}
       <div className="pointer-events-none absolute left-3 top-1/2 z-30 -translate-y-1/2 hidden md:block" data-board-ui="true">
         <div className="pointer-events-auto flex flex-col gap-1 rounded-2xl border border-stone-200/80 bg-white/95 p-1.5 shadow-[0_8px_28px_rgba(28,25,23,0.10)] backdrop-blur-md">
-          <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="Sélection (V) — déplacer les objets" icon={<IconSelect />} />
-          <ToolBtn active={effectiveTool === "hand"} onClick={() => setTool("hand")} label="Main (H / Espace) — naviguer" icon={<IconHand />} />
+          <ToolBtn active={toolLocked} onClick={() => setToolLocked((v) => !v)} label={toolLocked ? "Outil verrouillé" : "Garder l'outil actif"} icon={<IconLock locked={toolLocked} />} />
+          <div className="my-0.5 h-px bg-stone-200" />
+          <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="S\u00e9lection (V) \u2014 d\u00e9placer les objets" icon={<IconSelect />} />
+          <ToolBtn active={effectiveTool === "hand"} onClick={() => setTool("hand")} label="Main (H / Espace) ? naviguer" icon={<IconHand />} />
           <div className="my-0.5 h-px bg-stone-200" />
           <ToolBtn active={effectiveTool === "pen"} onClick={() => setTool("pen")} label="Crayon (P)" icon={<IconPen />} />
           <ToolBtn active={effectiveTool === "line"} onClick={() => setTool("line")} label="Ligne (L)" icon={<IconLine />} />
-          <ToolBtn active={effectiveTool === "arrow"} onClick={() => setTool("arrow")} label="Flèche (A)" icon={<IconArrow />} />
+          <ToolBtn active={effectiveTool === "arrow"} onClick={() => setTool("arrow")} label="Fl\u00e8che (A)" icon={<IconArrow />} />
           <ToolBtn active={effectiveTool === "rect"} onClick={() => setTool("rect")} label="Rectangle (R)" icon={<IconRect />} />
           <ToolBtn active={effectiveTool === "ellipse"} onClick={() => setTool("ellipse")} label="Cercle (O)" icon={<IconEllipse />} />
-          <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T) — cliquer pour écrire" icon={<IconText />} />
+          <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T) \u2014 cliquer pour \u00e9crire" icon={<IconText />} />
           <div className="my-0.5 h-px bg-stone-200" />
           <ToolBtn active={effectiveTool === "eraser"} onClick={() => setTool("eraser")} label="Gomme (E)" icon={<IconEraser />} />
         </div>
       </div>
 
 
-      <div className="pointer-events-none absolute left-1/2 top-3 z-30 w-[min(720px,calc(100%-1.5rem))] -translate-x-1/2" data-board-ui="true">
-        <div className="pointer-events-auto mx-auto flex w-max max-w-full items-center gap-2 overflow-x-auto rounded-2xl border border-stone-200/80 bg-white/95 px-2.5 py-1.5 shadow-[0_6px_24px_rgba(28,25,23,0.08)] backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <button
-            onClick={() => setShowGrid((v) => !v)}
-            className={`rounded-lg px-2 py-1.5 text-[12px] font-medium transition ${showGrid ? "bg-stone-900 text-white" : "text-stone-500 hover:bg-stone-100 hover:text-stone-800"}`}
-            title="Grille"
-            aria-pressed={showGrid}
-          >Grille</button>
-          <button
-            onClick={() => setSnapEnabled((v) => !v)}
-            className={`rounded-lg px-2 py-1.5 text-[12px] font-medium transition ${snapEnabled ? "bg-teal-600 text-white" : "text-stone-500 hover:bg-stone-100 hover:text-stone-800"}`}
-            title="Snap"
-            aria-pressed={snapEnabled}
-          >Snap</button>
-          <div className="mx-1 h-5 w-px bg-stone-200" />
-          <div className="flex items-center gap-1">
+            {/* top properties */}
+      <div className="pointer-events-none absolute left-1/2 top-3 z-30 w-[min(760px,calc(100%-1.5rem))] -translate-x-1/2" data-board-ui="true">
+        <div className="pointer-events-auto mx-auto flex w-max max-w-full items-center gap-1.5 overflow-x-auto rounded-2xl border border-stone-200/80 bg-white/95 px-2 py-1.5 shadow-[0_6px_24px_rgba(28,25,23,0.08)] backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex items-center gap-1 pl-0.5">
             {SKETCH_COLORS.map((c) => (
               <button
                 key={c.id}
@@ -1047,7 +1096,7 @@ export function BoardStage({
               />
             ))}
           </div>
-          <div className="h-5 w-px bg-stone-200" />
+          <div className="mx-1 h-5 w-px bg-stone-200" />
           <div className="flex items-center gap-1">
             {SKETCH_WIDTHS.map((w) => (
               <button
@@ -1062,20 +1111,22 @@ export function BoardStage({
             ))}
           </div>
           <div className="mx-1 h-5 w-px bg-stone-200" />
-          <button onClick={undo} className="rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800" title="Annuler (Ctrl+Z)">Annuler</button>
-          <button onClick={redo} className="rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800" title="Rétablir (Ctrl+Y)">Rétablir</button>
           <button
-            onClick={clearEdits}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 transition hover:bg-red-50 hover:text-red-600"
-            title="Effacer dessins/modifications"
-            aria-label="Effacer dessins/modifications"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
-            <span className="hidden sm:inline">Effacer</span>
-          </button>
+            onClick={() => setShowGrid((v) => !v)}
+            className={`rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition ${showGrid ? "bg-stone-100 text-stone-900" : "text-stone-500 hover:bg-stone-100 hover:text-stone-800"}`}
+            title="Grille"
+            aria-pressed={showGrid}
+          >Grille</button>
+          <button
+            onClick={() => setSnapEnabled((v) => !v)}
+            className={`rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition ${snapEnabled ? "bg-teal-50 text-teal-700 ring-1 ring-teal-200" : "text-stone-500 hover:bg-stone-100 hover:text-stone-800"}`}
+            title="Snap"
+            aria-pressed={snapEnabled}
+          >Snap</button>
+          <div className="mx-1 h-5 w-px bg-stone-200" />
           <button
             onClick={() => { void exportPng(); }}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-800"
+            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-800"
             title="Exporter PNG"
             aria-label="Exporter PNG"
           >
@@ -1085,49 +1136,54 @@ export function BoardStage({
         </div>
       </div>
 
-
       {/* mobile toolbar */}
       <div className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3 md:hidden ${items.length > 0 ? "bottom-[210px]" : "bottom-4"}`} data-board-ui="true">
         <div className="pointer-events-auto flex items-center gap-1 overflow-x-auto rounded-2xl border border-stone-200/80 bg-white/95 p-1.5 shadow-[0_8px_28px_rgba(28,25,23,0.10)] backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="Sélection (V)" icon={<IconSelect />} />
+          <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="S\u00e9lection (V) \u2014 d\u00e9placer les objets" icon={<IconSelect />} />
           <ToolBtn active={effectiveTool === "hand"} onClick={() => setTool("hand")} label="Main (H)" icon={<IconHand />} />
           <div className="mx-0.5 h-6 w-px shrink-0 bg-stone-200" />
           <ToolBtn active={effectiveTool === "pen"} onClick={() => setTool("pen")} label="Crayon (P)" icon={<IconPen />} />
           <ToolBtn active={effectiveTool === "line"} onClick={() => setTool("line")} label="Ligne (L)" icon={<IconLine />} />
-          <ToolBtn active={effectiveTool === "arrow"} onClick={() => setTool("arrow")} label="Flèche (A)" icon={<IconArrow />} />
+          <ToolBtn active={effectiveTool === "arrow"} onClick={() => setTool("arrow")} label="Fl\u00e8che (A)" icon={<IconArrow />} />
           <ToolBtn active={effectiveTool === "rect"} onClick={() => setTool("rect")} label="Rectangle (R)" icon={<IconRect />} />
           <ToolBtn active={effectiveTool === "ellipse"} onClick={() => setTool("ellipse")} label="Cercle (O)" icon={<IconEllipse />} />
-          <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T)" icon={<IconText />} />
+          <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T) \u2014 cliquer pour \u00e9crire" icon={<IconText />} />
           <ToolBtn active={effectiveTool === "eraser"} onClick={() => setTool("eraser")} label="Gomme (E)" icon={<IconEraser />} />
           <div className="mx-0.5 h-6 w-px shrink-0 bg-stone-200" />
           <button onClick={() => setShowGrid((v) => !v)} className={`shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${showGrid ? "bg-stone-900 text-white" : "text-stone-500 hover:bg-stone-100"}`} aria-pressed={showGrid} title="Grille">Grille</button>
           <button onClick={() => setSnapEnabled((v) => !v)} className={`shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${snapEnabled ? "bg-teal-600 text-white" : "text-stone-500 hover:bg-stone-100"}`} aria-pressed={snapEnabled} title="Snap">Snap</button>
-          <button onClick={() => { void exportPng(); }} className="shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" title="Exporter PNG" aria-label="Exporter PNG">PNG</button>
         </div>
       </div>
-      {/* zoom controls */}
-      <div className={`pointer-events-none absolute right-4 z-20 hidden md:block ${items.length > 0 ? "bottom-[136px] lg:bottom-6" : "bottom-6"}`} data-board-ui="true">
-        <div className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-stone-200/80 bg-white/95 p-1 shadow-[0_6px_24px_rgba(28,25,23,0.08)] backdrop-blur-md">
-          <button onClick={() => zoomBy(0.9)} className="flex h-9 w-9 items-center justify-center rounded-xl text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" aria-label="Zoom out" title="Zoom -">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+
+      {/* zoom / undo controls (Excalidraw-style, bottom-left) */}
+      <div className={`pointer-events-none absolute left-3 z-20 hidden md:flex md:items-end md:gap-2 ${items.length > 0 ? "bottom-[136px] lg:bottom-5" : "bottom-5"}`} data-board-ui="true">
+        <div className="pointer-events-auto flex items-center rounded-xl border border-stone-200/80 bg-white/95 shadow-[0_6px_24px_rgba(28,25,23,0.08)] backdrop-blur-md">
+          <button onClick={() => zoomBy(0.9)} className="flex h-9 w-9 items-center justify-center rounded-l-xl text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" aria-label="Zoom arrière" title="Zoom \u2212 (Ctrl + molette)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
           </button>
-          <button onClick={recenter} className="flex h-9 min-w-[52px] items-center justify-center rounded-xl px-2 text-[11px] font-semibold text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" aria-label="Recentrer" title="Recentrer">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.7"/></svg>
+          <button onClick={recenter} className="flex h-9 min-w-[56px] items-center justify-center border-x border-stone-200/80 px-2 text-[12px] font-medium tabular-nums text-stone-600 transition hover:bg-stone-100 hover:text-stone-900" aria-label="Réinitialiser le zoom" title="Recentrer (0)">
+            {Math.round(camera.z * 100)}%
           </button>
-          <button onClick={() => zoomBy(1.1)} className="flex h-9 w-9 items-center justify-center rounded-xl text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" aria-label="Zoom in" title="Zoom +">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+          <button onClick={() => zoomBy(1.1)} className="flex h-9 w-9 items-center justify-center rounded-r-xl text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" aria-label="Zoom avant" title="Zoom + (Ctrl + molette)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
           </button>
         </div>
-        <div className="pointer-events-auto mt-2 rounded-xl bg-white/80 px-2.5 py-1 text-center text-[10px] font-medium text-stone-400 shadow-sm backdrop-blur">
-          {Math.round(camera.z * 100)}%
+
+        <div className="pointer-events-auto flex items-center rounded-xl border border-stone-200/80 bg-white/95 shadow-[0_6px_24px_rgba(28,25,23,0.08)] backdrop-blur-md">
+          <button onClick={undo} className="flex h-9 w-9 items-center justify-center rounded-l-xl text-stone-500 transition hover:bg-stone-100 hover:text-stone-800 disabled:opacity-40" aria-label="Annuler" title="Annuler (Ctrl+Z)" disabled={historyRef.current.length === 0}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 7H4v5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/><path d="M4 7a8 8 0 1 0 2-2.2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>
+          </button>
+          <button onClick={redo} className="flex h-9 w-9 items-center justify-center rounded-r-xl border-l border-stone-200/80 text-stone-500 transition hover:bg-stone-100 hover:text-stone-800 disabled:opacity-40" aria-label="Rétablir" title="Rétablir (Ctrl+Y)" disabled={redoRef.current.length === 0}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M15 7h5v5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/><path d="M20 7a8 8 0 1 1-2-2.2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>
+          </button>
         </div>
       </div>
 
       {/* hint */}
-      {items.length === 0 && (
-        <div className="pointer-events-none absolute bottom-6 left-1/2 z-20 hidden -translate-x-1/2 lg:block">
+      {items.length === 0 && sketches.length === 0 && (
+        <div className="pointer-events-none absolute bottom-5 left-1/2 z-20 hidden -translate-x-1/2 lg:block">
           <div className="rounded-full bg-white/80 px-3.5 py-1.5 text-[11px] text-stone-400 shadow-sm ring-1 ring-stone-200/60 backdrop-blur">
-          Sélection = déplacer · Main/Espace = naviguer · Molette = déplacer · Ctrl+molette = zoom · T = texte
+            Espace / main = naviguer · Molette = déplacer · Ctrl+molette = zoom · 0 = recentrer
           </div>
         </div>
       )}
@@ -1181,6 +1237,14 @@ function SketchShape({ el }: { el: SketchElement }) {
           </tspan>
         ))}
       </text>
+    );
+  }
+  if (el.kind === "image") {
+    return (
+      <g>
+        <rect x={el.x} y={el.y} width={el.w} height={el.h} rx={10} ry={10} fill="#ffffff" stroke="#d6d3d1" strokeWidth={1.5} />
+        <image href={el.src} x={el.x} y={el.y} width={el.w} height={el.h} preserveAspectRatio="xMidYMid meet" />
+      </g>
     );
   }
   return null;
@@ -1254,6 +1318,21 @@ function ToolBtn({ active, onClick, label, icon }: { active: boolean; onClick: (
 }
 
 function IconSelect() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M5 4l10 7-5 1-2 6-3-14Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/></svg>); }
+function IconLock({ locked }: { locked: boolean }) {
+  return locked ? (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="5" y="10" width="14" height="10" rx="2.2" stroke="currentColor" strokeWidth="1.7"/>
+      <path d="M8 10V7.5a4 4 0 1 1 8 0V10" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/>
+      <circle cx="12" cy="15" r="1" fill="currentColor"/>
+    </svg>
+  ) : (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="5" y="10" width="14" height="10" rx="2.2" stroke="currentColor" strokeWidth="1.7"/>
+      <path d="M9 10V7.5a4 4 0 0 1 7.2-2.4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/>
+      <circle cx="12" cy="15" r="1" fill="currentColor"/>
+    </svg>
+  );
+}
 function IconHand() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M8 12V6.5a1.5 1.5 0 1 1 3 0V11m0 0V5.5a1.5 1.5 0 1 1 3 0V11m0 0V7.5a1.5 1.5 0 1 1 3 0V14a5 5 0 0 1-5 5h-1a5 5 0 0 1-4.6-3L4 11.5A1.6 1.6 0 0 1 7 10l1 2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>); }
 function IconPen() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M4 20l3.5-1 9.8-9.8a1 1 0 0 0 0-1.4L15.2 5.7a1 1 0 0 0-1.4 0L4 15.5 3 19zM12.5 7 17 11.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>); }
 function IconLine() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M5 19 19 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>); }
