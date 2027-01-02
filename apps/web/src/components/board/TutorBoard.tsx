@@ -213,15 +213,15 @@ function answersMatch(student: string, expected: string) {
 }
 
 function buildProblemActions(ex: PracticeExercise, script: DarijaScript): BoardAction[] {
-  const title = script === "latin" ? "Tamrin" : "تمرين";
-  const prompt = script === "latin" ? "7seb la dérivée:" : "حسب المشتقة:";
+  const title = script === "latin" ? "Tamrin" : "\u062a\u0645\u0631\u064a\u0646";
+  const prompt = script === "latin" ? "7seb la d\u00e9riv\u00e9e:" : "\u062d\u0633\u0628 \u0627\u0644\u0645\u0634\u062a\u0642\u0629:";
   const expr = ex.prompt.replace(/^.*?(?=[fgh]\s*\(\s*x\s*\)\s*=)/i, "").trim() || ex.prompt;
   return [
     { action: "write_text", text: `${title} · ${ex.difficulty.toUpperCase()}`, x: 120, y: 90, color: "#78716c", size: 20 },
     { action: "write_text", text: prompt, x: 160, y: 150, color: "#1c1917", size: 28 },
     { action: "write_latex", latex: expr, x: 160, y: 210, color: "#1c1917", size: 40 },
     { action: "draw_box", x: 140, y: 130, w: 620, h: 150, color: "#0f766e" },
-    { action: "note", text: script === "latin" ? "Kteb jawabk f l-board, men b3d dir \"S7e7 liya\"." : "كتب جوابك ف اللوحة، من بعد دير \"صحّح ليا\".", x: 160, y: 330, color: "#78716c", size: 18 },
+    { action: "note", text: script === "latin" ? "Kteb jawabk f l-board, men b3d dir \"S7e7 liya\"." : "\u0643\u062a\u0628 \u062c\u0648\u0627\u0628\u0643 \u0641 \u0627\u0644\u0644\u0648\u062d\u0629\u060c \u0645\u0646 \u0628\u0639\u062f \u062f\u064a\u0631 \"\u0635\u062d\u0651\u062d \u0644\u064a\u0627\".", x: 160, y: 330, color: "#78716c", size: 18 },
   ];
 }
 
@@ -708,7 +708,7 @@ export default function TutorBoard() {
     // Show student's typed answer on board (as a note/text) if present
     if (studentAnswer.trim()) {
       const ansActs: BoardAction[] = [
-        { action: "note", text: (script === "latin" ? "Jawbk: " : "جوابك: ") + studentAnswer.trim(), x: 160, y: 380, color: checkResult === "correct" ? "#15803d" : "#1d4ed8", size: 22 },
+        { action: "note", text: (script === "latin" ? "Jawbk: " : "\u062c\u0648\u0627\u0628\u0643: ") + studentAnswer.trim(), x: 160, y: 380, color: checkResult === "correct" ? "#15803d" : "#1d4ed8", size: 22 },
       ];
       allVisible.push(...ansActs);
       out.push(...layoutStepActions({ id: "ans" }, `ans-${selectedExercise.id}`, ansActs));
@@ -805,7 +805,7 @@ export default function TutorBoard() {
                 {t.fhemni}
               </button>
               <button
-                onClick={() => { setMode("s7e7"); setDrawerOpen(false); }}
+                onClick={() => { setMode("s7e7"); setDrawerOpen(true); }}
                 className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-[13px] font-semibold transition ${mode === "s7e7" ? "bg-[#e4efea] text-[#1f5f56] shadow-sm ring-1 ring-[#cfe1d9]" : "text-stone-500 hover:text-stone-800"}`}
                 aria-pressed={mode === "s7e7"}
               >
