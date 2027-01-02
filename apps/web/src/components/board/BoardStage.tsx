@@ -690,20 +690,48 @@ export function BoardStage({
         setMarqueeRect(null);
       }
       if (drag.kind === "draw-shape") {
+        // Finalize geometry from pointer-up position, then decide if the shape is meaningful.
+        const world = toWorld(e.clientX, e.clientY);
+        const end = snapPoint(world, snapEnabled);
         let kept = false;
-        setSketches((prev) => prev.filter((s) => {
-          if (s.id !== drag.id) return true;
-          const b = elementBounds(s);
-          const ok = b.w > 3 || b.h > 3;
-          if (ok) kept = true;
-          return ok;
-        }));
-        // Excalidraw-like: shapes return to Select after one draw (unless locked).
+        let finalPatch: Partial<SketchElement> | null = null;
+
+        if (drag.tool === "line" || drag.tool === "arrow") {
+          let x2 = end.x;
+          let y2 = end.y;
+          if ((e as any).shiftKey) {
+            const snapped = snapAngle(drag.start.x, drag.start.y, world.x, world.y);
+            x2 = snapped.x; y2 = snapped.y;
+          }
+          kept = Math.hypot(x2 - drag.start.x, y2 - drag.start.y) > 3;
+          finalPatch = { x2, y2 } as Partial<SketchElement>;
+        } else {
+          let dx = end.x - drag.start.x;
+          let dy = end.y - drag.start.y;
+          if ((e as any).shiftKey) {
+            const m = Math.max(Math.abs(dx), Math.abs(dy));
+            dx = Math.sign(dx || 1) * m;
+            dy = Math.sign(dy || 1) * m;
+          }
+          const nr = normalizeRect(drag.start.x, drag.start.y, dx, dy);
+          kept = nr.w > 3 || nr.h > 3;
+          finalPatch = nr as Partial<SketchElement>;
+        }
+
+        setSketches((prev) => {
+          if (!kept) return prev.filter((s) => s.id !== drag.id);
+          return prev.map((s) => {
+            if (s.id !== drag.id) return s;
+            return { ...s, ...(finalPatch as any) } as SketchElement;
+          });
+        });
+
+        // Excalidraw-like: shapes return to Select after one draw (unless locked) and stay selected.
         if (!toolLocked) {
           setTool("select");
           setSelection(kept ? { sketchIds: [drag.id], tutorIds: [] } : EMPTY_SELECTION);
         } else {
-          // Locked: keep the same tool for rapid drawing, don't auto-select.
+          // Locked: keep drawing the same shape type; don't force selection.
           setSelection(EMPTY_SELECTION);
         }
       }
@@ -1002,6 +1030,19 @@ export function BoardStage({
         if (sk && sk.kind === "text") {
           setSelection({ sketchIds: [sk.id], tutorIds: [] });
           setTextEditor({ id: sk.id, x: sk.x, y: sk.y, value: sk.text, fontSize: sk.fontSize, color: sk.color });
+          return;
+        }
+        // Excalidraw-like quick text: double-click empty space to type.
+        if (effectiveTool !== "eraser" && effectiveTool !== "hand") {
+          const id = sketchId();
+          const fontSize = 28;
+          const start = snapPoint(world, snapEnabled);
+          pushHistory();
+          const el: SketchElement = { id, kind: "text", x: start.x, y: start.y, text: "", color: strokeColor, width: strokeWidth, fontSize };
+          setSketches((prev) => [...prev, el]);
+          setSelection({ sketchIds: [id], tutorIds: [] });
+          setTextEditor({ id, x: start.x, y: start.y, value: "", fontSize, color: strokeColor });
+          setTool("select");
         }
       }}
       onDragOver={(e) => { if (Array.from(e.dataTransfer?.types ?? []).includes("Files")) e.preventDefault(); }}
@@ -1050,12 +1091,27 @@ export function BoardStage({
         </g>
 
         {/* selection */}
-        {selectionBox && hasSelection(selection) && !marqueeRect && (
+        {selectionBox && hasSelection(selection) && !marqueeRect && !primarySelectedSketch?.kind?.match(/^(line|arrow)$/) && (
           <SelectionBox
             bounds={selectionBox}
             dashed={selection.tutorIds.length > 0 && selection.sketchIds.length === 0}
             showHandles={showResizeHandles}
           />
+        )}
+        {primarySelectedSketch && (primarySelectedSketch.kind === "line" || primarySelectedSketch.kind === "arrow") && selection.tutorIds.length === 0 && !marqueeRect && (
+          <g pointerEvents="none">
+            <line
+              x1={primarySelectedSketch.x1} y1={primarySelectedSketch.y1}
+              x2={primarySelectedSketch.x2} y2={primarySelectedSketch.y2}
+              stroke="#0f766e" strokeWidth={1} strokeDasharray="5 4" opacity={0.45}
+            />
+            {[
+              { cx: primarySelectedSketch.x1, cy: primarySelectedSketch.y1 },
+              { cx: primarySelectedSketch.x2, cy: primarySelectedSketch.y2 },
+            ].map((p, i) => (
+              <circle key={i} cx={p.cx} cy={p.cy} r={5} fill="#ffffff" stroke="#0f766e" strokeWidth={1.5} />
+            ))}
+          </g>
         )}
         {marqueeRect && (
           <rect x={marqueeRect.x} y={marqueeRect.y} width={marqueeRect.w} height={marqueeRect.h} fill="rgba(15,118,110,0.06)" stroke="#0f766e" strokeWidth={1.2} strokeDasharray="6 4" />
@@ -1117,7 +1173,7 @@ export function BoardStage({
             e.stopPropagation();
           }}
           onPointerDown={(e) => e.stopPropagation()}
-          placeholder={"Écris ici..."}
+          placeholder={"\u00c9cris ici..."}
           style={{
             position: "absolute",
             left: (textEditor.x - camera.x) * camera.z,
