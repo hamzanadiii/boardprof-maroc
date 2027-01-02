@@ -109,8 +109,8 @@ export function BoardStage({
 
   const [tool, setTool] = useState<SketchTool>("select");
   const [toolLocked, setToolLocked] = useState(false);
-  const [strokeColor, setStrokeColor] = useState<string>(SKETCH_COLORS[0].value);
-  const [strokeWidth, setStrokeWidth] = useState<number>(SKETCH_WIDTHS[1].value);
+  const [strokeColor, setStrokeColorState] = useState<string>(SKETCH_COLORS[0].value);
+  const [strokeWidth, setStrokeWidthState] = useState<number>(SKETCH_WIDTHS[1].value);
   const [showGrid, setShowGrid] = useState(true);
   const [snapEnabled, setSnapEnabled] = useState(false);
   const [sketches, setSketches] = useState<SketchElement[]>([]);
@@ -121,11 +121,14 @@ export function BoardStage({
   const [spaceDown, setSpaceDown] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
   const [textEditor, setTextEditor] = useState<{ id: string; x: number; y: number; value: string; fontSize: number; color: string } | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   const dragRef = useRef<DragState | null>(null);
   const historyRef = useRef<EditSnapshot[]>([]);
   const redoRef = useRef<EditSnapshot[]>([]);
   const activePenPointsRef = useRef<Point[] | null>(null);
+  const sketchesRef = useRef<SketchElement[]>([]);
+  sketchesRef.current = sketches;
 
   const effectiveTool: SketchTool = spaceDown ? "hand" : tool;
 
@@ -159,6 +162,85 @@ export function BoardStage({
     setSelection(EMPTY_SELECTION);
     setMarqueeRect(null);
   }, [restoreSnapshot, snapshot]);
+
+  const deleteSelection = useCallback(() => {
+    if (!hasSelection(selection)) return;
+    pushHistory();
+    if (selection.sketchIds.length > 0) {
+      const del = new Set(selection.sketchIds);
+      setSketches((prev) => prev.filter((s) => !del.has(s.id)));
+    }
+    if (selection.tutorIds.length > 0) {
+      setHiddenTutorIds((prev) => {
+        const next = { ...prev };
+        for (const id of selection.tutorIds) next[id] = true;
+        return next;
+      });
+    }
+    setSelection(EMPTY_SELECTION);
+    setMarqueeRect(null);
+  }, [selection, pushHistory]);
+
+  const duplicateSelection = useCallback(() => {
+    if (selection.sketchIds.length === 0) return;
+    pushHistory();
+    const offsetDelta = 18;
+    const copies: SketchElement[] = [];
+    for (const id of selection.sketchIds) {
+      const src = sketchesRef.current.find((s) => s.id === id);
+      if (!src) continue;
+      copies.push(translateElement(cloneSketch({ ...src, id: sketchId() }), offsetDelta, offsetDelta));
+    }
+    if (copies.length > 0) {
+      setSketches((prev) => [...prev, ...copies]);
+      setSelection({ sketchIds: copies.map((c) => c.id), tutorIds: [] });
+    }
+  }, [selection.sketchIds, pushHistory]);
+
+  const bringSelectionForward = useCallback(() => {
+    if (selection.sketchIds.length === 0) return;
+    pushHistory();
+    setSketches((prev) => {
+      const selected = new Set(selection.sketchIds);
+      const keep: SketchElement[] = [];
+      const moved: SketchElement[] = [];
+      for (const el of prev) (selected.has(el.id) ? moved : keep).push(el);
+      return [...keep, ...moved];
+    });
+  }, [selection.sketchIds, pushHistory]);
+
+  const sendSelectionBackward = useCallback(() => {
+    if (selection.sketchIds.length === 0) return;
+    pushHistory();
+    setSketches((prev) => {
+      const selected = new Set(selection.sketchIds);
+      const keep: SketchElement[] = [];
+      const moved: SketchElement[] = [];
+      for (const el of prev) (selected.has(el.id) ? moved : keep).push(el);
+      return [...moved, ...keep];
+    });
+  }, [selection.sketchIds, pushHistory]);
+
+  const setStrokeColor = useCallback((color: string) => {
+    setStrokeColorState(color);
+    const ids = selection.sketchIds;
+    if (ids.length > 0) {
+      pushHistory();
+      const idSet = new Set(ids);
+      setSketches((prev) => prev.map((sk) => (idSet.has(sk.id) ? ({ ...sk, color } as SketchElement) : sk)));
+      if (textEditor && idSet.has(textEditor.id)) setTextEditor((t) => (t ? { ...t, color } : t));
+    }
+  }, [selection.sketchIds, pushHistory, textEditor]);
+
+  const setStrokeWidth = useCallback((width: number) => {
+    setStrokeWidthState(width);
+    const ids = selection.sketchIds;
+    if (ids.length > 0) {
+      pushHistory();
+      const idSet = new Set(ids);
+      setSketches((prev) => prev.map((sk) => (idSet.has(sk.id) ? ({ ...sk, width } as SketchElement) : sk)));
+    }
+  }, [selection.sketchIds, pushHistory]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -209,41 +291,10 @@ export function BoardStage({
 
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
       if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))) { e.preventDefault(); redo(); return; }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
-        if (selection.sketchIds.length === 0) return; // tutor items are lesson content; duplicate sketches only
-        e.preventDefault();
-        pushHistory();
-        const offsetDelta = 18;
-        const copies: SketchElement[] = [];
-        for (const id of selection.sketchIds) {
-          const src = sketches.find((s) => s.id === id);
-          if (!src) continue;
-          copies.push(translateElement(cloneSketch({ ...src, id: sketchId() }), offsetDelta, offsetDelta));
-        }
-        if (copies.length > 0) {
-          setSketches((prev) => [...prev, ...copies]);
-          setSelection({ sketchIds: copies.map((c) => c.id), tutorIds: [] });
-        }
-        return;
-      }
-      if (e.key === "Delete" || e.key === "Backspace") {
-        if (!hasSelection(selection)) return;
-        e.preventDefault();
-        pushHistory();
-        if (selection.sketchIds.length > 0) {
-          const del = new Set(selection.sketchIds);
-          setSketches((prev) => prev.filter((s) => !del.has(s.id)));
-        }
-        if (selection.tutorIds.length > 0) {
-          setHiddenTutorIds((prev) => {
-            const next = { ...prev };
-            for (const id of selection.tutorIds) next[id] = true;
-            return next;
-          });
-        }
-        setSelection(EMPTY_SELECTION);
-        return;
-      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") { e.preventDefault(); duplicateSelection(); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key === "]") { e.preventDefault(); bringSelectionForward(); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key === "[") { e.preventDefault(); sendSelectionBackward(); return; }
+      if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteSelection(); return; }
       if (e.key === "Escape") { setSelection(EMPTY_SELECTION); setMarqueeRect(null); setTextEditor(null); if (tool !== "hand") setTool("select"); return; }
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         const k = e.key.toLowerCase();
@@ -257,6 +308,7 @@ export function BoardStage({
         else if (k === "o" || k === "4") setTool("ellipse");
         else if (k === "t" || k === "8") setTool("text");
         else if (k === "e") setTool("eraser");
+        else if (k === "9") imageInputRef.current?.click();
         else if (k === "0") recenter();
         else if (k === "+" || k === "=") zoomBy(1.1);
         else if (k === "-" || k === "_") zoomBy(0.9);
@@ -269,7 +321,7 @@ export function BoardStage({
     window.addEventListener("keyup", onKeyUp);
     return () => { window.removeEventListener("keydown", onKeyDown); window.removeEventListener("keyup", onKeyUp); };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- recenter/zoomBy declared later; handlers read current state via closures
-  }, [selection, sketches, pushHistory, undo, redo, tool]);
+  }, [selection, sketches, pushHistory, undo, redo, tool, duplicateSelection, deleteSelection, bringSelectionForward, sendSelectionBackward]);
 
   const toWorld = useCallback((clientX: number, clientY: number): Point => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -472,6 +524,7 @@ export function BoardStage({
       setSketches((prev) => [...prev, el]);
       activePenPointsRef.current = [world];
       setSelection(EMPTY_SELECTION);
+      setMarqueeRect(null);
       dragRef.current = { kind: "draw-pen", pointerId: e.pointerId, id };
       setUserPanned(true);
       return;
@@ -483,8 +536,9 @@ export function BoardStage({
       const start = snapPoint(world, snapEnabled);
       const el: SketchElement = { id, kind: effectiveTool, x1: start.x, y1: start.y, x2: start.x, y2: start.y, color: strokeColor, width: strokeWidth };
       setSketches((prev) => [...prev, el]);
-      setSelection({ sketchIds: [id], tutorIds: [] });
-      dragRef.current = { kind: "draw-shape", pointerId: e.pointerId, id, tool: effectiveTool, start: snapPoint(world, snapEnabled) };
+      setSelection(EMPTY_SELECTION);
+      setMarqueeRect(null);
+      dragRef.current = { kind: "draw-shape", pointerId: e.pointerId, id, tool: effectiveTool, start };
       setUserPanned(true);
       return;
     }
@@ -495,7 +549,8 @@ export function BoardStage({
       const start = snapPoint(world, snapEnabled);
       const el: SketchElement = { id, kind: effectiveTool, x: start.x, y: start.y, w: 0, h: 0, color: strokeColor, width: strokeWidth, fill: "none" };
       setSketches((prev) => [...prev, el]);
-      setSelection({ sketchIds: [id], tutorIds: [] });
+      setSelection(EMPTY_SELECTION);
+      setMarqueeRect(null);
       dragRef.current = { kind: "draw-shape", pointerId: e.pointerId, id, tool: effectiveTool, start };
       setUserPanned(true);
       return;
@@ -635,17 +690,21 @@ export function BoardStage({
         setMarqueeRect(null);
       }
       if (drag.kind === "draw-shape") {
+        let kept = false;
         setSketches((prev) => prev.filter((s) => {
           if (s.id !== drag.id) return true;
           const b = elementBounds(s);
-          return b.w > 3 || b.h > 3;
+          const ok = b.w > 3 || b.h > 3;
+          if (ok) kept = true;
+          return ok;
         }));
+        // Excalidraw-like: shapes return to Select after one draw (unless locked).
         if (!toolLocked) {
           setTool("select");
-          // keep the newly drawn shape selected (Excalidraw behavior)
-          setSelection((sel) => (sel.sketchIds.length === 1 && sel.sketchIds[0] === drag.id && sel.tutorIds.length === 0)
-            ? sel
-            : { sketchIds: [drag.id], tutorIds: [] });
+          setSelection(kept ? { sketchIds: [drag.id], tutorIds: [] } : EMPTY_SELECTION);
+        } else {
+          // Locked: keep the same tool for rapid drawing, don't auto-select.
+          setSelection(EMPTY_SELECTION);
         }
       }
       if (drag.kind === "draw-pen") {
@@ -656,16 +715,12 @@ export function BoardStage({
           if (!target) return prev.filter((s) => !(s.id === drag.id && s.kind === "pen"));
           const sourcePoints = pts.length > 0 ? pts : target.points;
           if (sourcePoints.length <= 1) return prev.filter((s) => s.id !== drag.id);
-
           const cleaned = smoothPenStroke(sourcePoints, target.color, target.width, target.id);
           return prev.map((s) => (s.id === drag.id ? cleaned : s));
         });
-        if (!toolLocked) {
-          setTool("select");
-          setSelection((sel) => (sel.sketchIds.length === 1 && sel.sketchIds[0] === drag.id && sel.tutorIds.length === 0)
-            ? sel
-            : { sketchIds: [drag.id], tutorIds: [] });
-        }
+        // Pencil stays active for continuous handwriting (Excalidraw-like).
+        // Never select the finished stroke.
+        setSelection(EMPTY_SELECTION);
       }
       dragRef.current = null;
     }
@@ -789,6 +844,16 @@ export function BoardStage({
       window.removeEventListener("boardprof:set-tool", onSetTool as EventListener);
     };
   }, [addImageAtCenter]);
+
+  // Keep text editor in sync with the selected text element.
+  useEffect(() => {
+    if (!textEditor) return;
+    const el = sketches.find((s) => s.id === textEditor.id);
+    if (!el || el.kind !== "text") { setTextEditor(null); return; }
+    if (el.x !== textEditor.x || el.y !== textEditor.y || el.text !== textEditor.value || el.fontSize !== textEditor.fontSize || el.color !== textEditor.color) {
+      setTextEditor({ id: el.id, x: el.x, y: el.y, value: el.text, fontSize: el.fontSize, color: el.color });
+    }
+  }, [sketches, textEditor]);
 
   const exportPng = useCallback(async () => {
     const svg = svgRef.current;
@@ -997,6 +1062,19 @@ export function BoardStage({
         )}
       </svg>
 
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        data-board-ui="true"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) addImageAtCenter(file);
+          e.currentTarget.value = "";
+        }}
+      />
+
       {/* text editor overlay */}
       {textEditor && (
         <textarea
@@ -1039,7 +1117,7 @@ export function BoardStage({
             e.stopPropagation();
           }}
           onPointerDown={(e) => e.stopPropagation()}
-          placeholder="Écris ici..."
+          placeholder={"Écris ici..."}
           style={{
             position: "absolute",
             left: (textEditor.x - camera.x) * camera.z,
@@ -1064,10 +1142,10 @@ export function BoardStage({
       {/* left toolbar */}
       <div className="pointer-events-none absolute left-3 top-1/2 z-30 -translate-y-1/2 hidden md:block" data-board-ui="true">
         <div className="pointer-events-auto flex flex-col gap-1 rounded-2xl border border-stone-200/80 bg-white/95 p-1.5 shadow-[0_8px_28px_rgba(28,25,23,0.10)] backdrop-blur-md">
-          <ToolBtn active={toolLocked} onClick={() => setToolLocked((v) => !v)} label={toolLocked ? "Outil verrouillé" : "Garder l'outil actif"} icon={<IconLock locked={toolLocked} />} />
+          <ToolBtn active={toolLocked} onClick={() => setToolLocked((v) => !v)} label={toolLocked ? "Outil verrouill\u00e9" : "Garder l'outil actif"} icon={<IconLock locked={toolLocked} />} />
           <div className="my-0.5 h-px bg-stone-200" />
           <ToolBtn active={effectiveTool === "select"} onClick={() => setTool("select")} label="S\u00e9lection (V) \u2014 d\u00e9placer les objets" icon={<IconSelect />} />
-          <ToolBtn active={effectiveTool === "hand"} onClick={() => setTool("hand")} label="Main (H / Espace) ? naviguer" icon={<IconHand />} />
+          <ToolBtn active={effectiveTool === "hand"} onClick={() => setTool("hand")} label="Main (H / Espace) \u2014 naviguer" icon={<IconHand />} />
           <div className="my-0.5 h-px bg-stone-200" />
           <ToolBtn active={effectiveTool === "pen"} onClick={() => setTool("pen")} label="Crayon (P)" icon={<IconPen />} />
           <ToolBtn active={effectiveTool === "line"} onClick={() => setTool("line")} label="Ligne (L)" icon={<IconLine />} />
@@ -1075,6 +1153,7 @@ export function BoardStage({
           <ToolBtn active={effectiveTool === "rect"} onClick={() => setTool("rect")} label="Rectangle (R)" icon={<IconRect />} />
           <ToolBtn active={effectiveTool === "ellipse"} onClick={() => setTool("ellipse")} label="Cercle (O)" icon={<IconEllipse />} />
           <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T) \u2014 cliquer pour \u00e9crire" icon={<IconText />} />
+          <ToolBtn active={false} onClick={() => imageInputRef.current?.click()} label="Image \u2014 importer sur le board" icon={<IconImage />} />
           <div className="my-0.5 h-px bg-stone-200" />
           <ToolBtn active={effectiveTool === "eraser"} onClick={() => setTool("eraser")} label="Gomme (E)" icon={<IconEraser />} />
         </div>
@@ -1133,6 +1212,21 @@ export function BoardStage({
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v10m0 0 3.5-3.5M12 13 8.5 9.5M5 17h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
             <span className="hidden sm:inline">PNG</span>
           </button>
+          {hasSelection(selection) && (
+            <>
+              <div className="mx-1 h-5 w-px bg-stone-200" />
+              <button onClick={duplicateSelection} className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" title="Dupliquer (Ctrl+D)" aria-label="Dupliquer">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="8" y="8" width="10" height="10" rx="2" stroke="currentColor" strokeWidth="1.6"/><path d="M16 6H8a2 2 0 0 0-2 2v8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>
+                <span className="hidden sm:inline">Dupliquer</span>
+              </button>
+              <button onClick={bringSelectionForward} className="rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" title="Avant (Ctrl+])" aria-label="Mettre devant">Avant</button>
+              <button onClick={sendSelectionBackward} className="rounded-lg px-2 py-1.5 text-[12px] font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" title="Arri\u00e8re (Ctrl+[)" aria-label="Mettre derri\u00e8re">Arri\u00e8re</button>
+              <button onClick={deleteSelection} className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] font-medium text-rose-600 transition hover:bg-rose-50" title="Supprimer (Suppr)" aria-label="Supprimer">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 7h12l-1 12H7L6 7Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/><path d="M9 7V5h6v2M4 7h16" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>
+                <span className="hidden sm:inline">Supprimer</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -1148,6 +1242,7 @@ export function BoardStage({
           <ToolBtn active={effectiveTool === "rect"} onClick={() => setTool("rect")} label="Rectangle (R)" icon={<IconRect />} />
           <ToolBtn active={effectiveTool === "ellipse"} onClick={() => setTool("ellipse")} label="Cercle (O)" icon={<IconEllipse />} />
           <ToolBtn active={effectiveTool === "text"} onClick={() => setTool("text")} label="Texte (T) \u2014 cliquer pour \u00e9crire" icon={<IconText />} />
+          <ToolBtn active={false} onClick={() => imageInputRef.current?.click()} label="Image" icon={<IconImage />} />
           <ToolBtn active={effectiveTool === "eraser"} onClick={() => setTool("eraser")} label="Gomme (E)" icon={<IconEraser />} />
           <div className="mx-0.5 h-6 w-px shrink-0 bg-stone-200" />
           <button onClick={() => setShowGrid((v) => !v)} className={`shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${showGrid ? "bg-stone-900 text-white" : "text-stone-500 hover:bg-stone-100"}`} aria-pressed={showGrid} title="Grille">Grille</button>
@@ -1156,9 +1251,9 @@ export function BoardStage({
       </div>
 
       {/* zoom / undo controls (Excalidraw-style, bottom-left) */}
-      <div className={`pointer-events-none absolute left-3 z-20 hidden md:flex md:items-end md:gap-2 ${items.length > 0 ? "bottom-[136px] lg:bottom-5" : "bottom-5"}`} data-board-ui="true">
+      <div className={`pointer-events-none absolute left-3 z-20 flex items-end gap-2 ${items.length > 0 ? "bottom-[228px] md:bottom-[136px] lg:bottom-5" : "bottom-[88px] md:bottom-5"}`} data-board-ui="true">
         <div className="pointer-events-auto flex items-center rounded-xl border border-stone-200/80 bg-white/95 shadow-[0_6px_24px_rgba(28,25,23,0.08)] backdrop-blur-md">
-          <button onClick={() => zoomBy(0.9)} className="flex h-9 w-9 items-center justify-center rounded-l-xl text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" aria-label="Zoom arrière" title="Zoom \u2212 (Ctrl + molette)">
+          <button onClick={() => zoomBy(0.9)} className="flex h-9 w-9 items-center justify-center rounded-l-xl text-stone-500 transition hover:bg-stone-100 hover:text-stone-800" aria-label="Zoom arri\u00e8re" title="Zoom \u2212 (Ctrl + molette)">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
           </button>
           <button onClick={recenter} className="flex h-9 min-w-[56px] items-center justify-center border-x border-stone-200/80 px-2 text-[12px] font-medium tabular-nums text-stone-600 transition hover:bg-stone-100 hover:text-stone-900" aria-label="Réinitialiser le zoom" title="Recentrer (0)">
@@ -1183,7 +1278,7 @@ export function BoardStage({
       {items.length === 0 && sketches.length === 0 && (
         <div className="pointer-events-none absolute bottom-5 left-1/2 z-20 hidden -translate-x-1/2 lg:block">
           <div className="rounded-full bg-white/80 px-3.5 py-1.5 text-[11px] text-stone-400 shadow-sm ring-1 ring-stone-200/60 backdrop-blur">
-            Espace / main = naviguer · Molette = déplacer · Ctrl+molette = zoom · 0 = recentrer
+            {"Espace / main = naviguer \u00b7 Molette = d\u00e9placer \u00b7 Ctrl+molette = zoom \u00b7 0 = recentrer"}
           </div>
         </div>
       )}
@@ -1342,6 +1437,15 @@ function IconEllipse() { return (<svg width="18" height="18" viewBox="0 0 24 24"
 function IconText() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M6 7V5h12v2M12 5v14M9 19h6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>); }
 function IconEraser() { return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M7 16l8.5-8.5a1.4 1.4 0 0 1 2 0l.9.9a1.4 1.4 0 0 1 0 2L11 18H6l1-2Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/><path d="M5 18h14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>); }
 
+function IconImage() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="3.5" y="5" width="17" height="14" rx="2.2" stroke="currentColor" strokeWidth="1.7" />
+      <path d="M7 14.5 9.6 12l2.1 2.1 2.2-2.2L17 15" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="8.2" cy="8.8" r="0.9" fill="currentColor" />
+    </svg>
+  );
+}
 
 
 
